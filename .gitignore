@@ -1,0 +1,9 @@
+data/
+.venv/
+__pycache__/
+*.part
+dbt/target/
+dbt/logs/
+dbt/.user.yml
+.dashboard/
+.superpowers/

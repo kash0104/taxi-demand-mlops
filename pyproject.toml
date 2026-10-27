@@ -1,0 +1,26 @@
+[project]
+name = "taxi-demand-mlops"
+version = "0.1.0"
+description = "Closed-loop MLOps on NYC taxi demand: dbt, DuckDB, MLflow, FastAPI, Airflow, Evidently."
+readme = "README.md"
+authors = [
+    { name = "Kashyap Vadhel", email = "vadhelkashyap@gmail.com" }
+]
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "dbt-core>=1.11.16,<1.12",
+    "dbt-duckdb>=1.11.1",
+    "duckdb>=2.0.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.6,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "taxi_mlops"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+]

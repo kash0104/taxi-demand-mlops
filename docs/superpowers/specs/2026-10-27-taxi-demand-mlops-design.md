@@ -1,0 +1,189 @@
+# Taxi Demand MLOps — Design
+
+Date: 2026-10-27
+Owner: Kashyap Vadhel
+
+Legend: **[Kashyap]** = decided by Kashyap. **[Claude's call]** = default chosen by Claude, open to change.
+
+---
+
+## 1. Intent and why
+
+Kashyap is a senior data engineer (AWS, dbt, Redshift, Python) with basic ML experience. They want to:
+
+1. **Learn MLOps hands-on** — understand every piece theoretically *and* practically. **[Kashyap]**
+2. **Build a portfolio piece** that shows they can take a model from training to production and keep it healthy. **[Kashyap]**
+
+The platform must be **open source** (MLflow or similar). **[Kashyap]**
+
+A separate LLM-focused project follows this one. It is out of scope here. **[Kashyap]**
+
+The story the finished project should tell: *"a data engineer who can run the full ML lifecycle"* — not *"a beginner data scientist."* **[Claude's call]**
+
+## 2. Who writes what — the learning format
+
+- **Claude writes all the code.** Kashyap does not write code; they read, run, and understand it. **[Kashyap]**
+- The project is built as **chapters**. Each chapter ships with a markdown guide in `docs/chapters/NN-<name>.md` containing: **[Kashyap approved the shape; details Claude's call]**
+  1. **Concept** — what problem this stage solves, plain English, with an analogy. Acronyms defined on first use.
+  2. **Code walkthrough** — what each file does and *why it is written that way*. Points at specific files/lines.
+  3. **Hands-on** — commands Kashyap runs themselves, UIs to open (MLflow, Airflow), and 2–3 "try this" experiments (change a setting, break something on purpose, observe).
+  4. **Check yourself** — 4–6 interview-style questions with answers hidden in `<details>` blocks.
+- Chapters are delivered **one at a time**. After each chapter Kashyap works through it; the next chapter starts when they say so. **[Claude's call]**
+- Each chapter must leave the project in a **working, runnable state**.
+
+## 3. Goals, non-goals, anti-goals
+
+**Goals**
+- A closed MLOps loop that runs on its own: new month of data → features → evaluate live model → detect drift → retrain → compare → promote only if better → serve.
+- Every component is something Kashyap can explain in an interview.
+- Runs entirely on Kashyap's laptop, free.
+- A portfolio-ready README: problem, architecture diagram, results chart, how to run.
+
+**Non-goals**
+- LLM / GenAI work (next project).
+- Real-time / streaming data.
+- Kubernetes, cloud deployment, auth, multi-user setup.
+- Sophisticated forecasting (deep learning, hierarchical forecasting). The model is deliberately simple.
+
+**Anti-goals** (would be a failure even if it technically works)
+- Kashyap can run it but can't explain it.
+- A pile of tools wired together with no clear reason for each.
+- Code too clever to read. Prefer plain, linear code over abstractions.
+- A loop that's only "simulated" by hand-editing — the replay must be driven by the scheduler.
+
+## 4. The ML problem
+
+**[Kashyap: NYC taxi demand forecasting]**
+
+- **Target:** number of yellow-taxi pickups per **taxi zone** per **hour**.
+- **Framing — day-ahead forecast** **[Claude's call]**: all features must be known at least 24 hours before the target hour (e.g. lag-24h, lag-168h/same hour last week, rolling 7-day mean ending 24h earlier, hour of day, day of week, holiday flag, zone ID). Business story: *"how many cabs should each zone expect tomorrow, hour by hour?"*
+- **Model:** LightGBM regressor with a Poisson objective (suits count data). **[Claude's call]**
+- **Baseline:** seasonal naive — "same zone, same hour, one week ago." Every model must beat it. Teaches "is the model actually good?" **[Claude's call]**
+- **Metrics:** primary **WAPE** (Weighted Absolute Percentage Error = sum of absolute errors ÷ sum of actuals — comparable across months with different volumes). Also log MAE and RMSE. **[Claude's call]**
+
+## 5. Data
+
+- **Source:** NYC TLC (Taxi & Limousine Commission) Trip Record Data — monthly Yellow Taxi Parquet files, public, no account needed.
+  - Trips: `https://d37ci6vzurychx.cloudfront.net/trip-data/yellow_tripdata_YYYY-MM.parquet` (~50–60 MB, ~3M rows per month)
+  - Zones: `https://d37ci6vzurychx.cloudfront.net/misc/taxi_zone_lookup.csv`
+- **Window** **[Claude's call]**:
+  - **2023-01 → 2023-12** — initial training data (the "history" the first model learns from).
+  - **2024-01 → 2025-12** — replayed one month at a time by the scheduler (24 cycles).
+  - This window includes a real-world shift: **Manhattan congestion pricing started 5 January 2025**. It *may* surface as drift, but this is not guaranteed — the charge is a small per-trip surcharge, and the model only sees pickup counts.
+  - **Chapter 1 checks this early** **[Claude's call]**: compare Jan 2025 vs Jan 2024 pickups per zone (congestion-zone zones vs the rest). The result sets expectations before Chapters 7–8 are built.
+  - If the effect is flat, the project **reports what actually happened** (default — see open questions). No synthetic shifts.
+- Total download ≈ 36 files ≈ 2 GB. Raw files stay local and are git-ignored.
+- No personal data in this dataset (no customer IDs), so no hashing needed.
+
+## 6. Architecture
+
+```
+  NYC TLC monthly parquet
+          │  (ingest one month)
+          ▼
+  ┌──────────────────────┐
+  │ DuckDB + dbt         │  raw → clean → prod
+  │ prod: zone_hour_demand, demand_features
+  └──────────┬───────────┘
+             │
+   ┌─────────┴───────────────────────────────┐
+   ▼                                         ▼
+ Evaluate champion on new month        Drift check (Evidently)
+ (WAPE vs baseline, logged to MLflow)  reference = same month last year
+   │                                     current  = new month
+   └──────────────┬──────────────────────────┘
+                  ▼
+        Retrain decision (simple rules)
+                  │ yes
+                  ▼
+        Train challenger (rolling window) ──► MLflow tracking
+                  │
+                  ▼
+        Compare challenger vs champion on the same holdout
+                  │ better
+                  ▼
+        MLflow Registry: move alias @champion ──► FastAPI serves @champion
+
+  Airflow runs this whole cycle once per (simulated) month.
+```
+
+### Components
+
+| Concern | Tool | Notes |
+|---|---|---|
+| Storage / warehouse | **DuckDB** (single file) | Local stand-in for Redshift. |
+| Feature pipeline | **dbt Core + dbt-duckdb** | Kashyap's strength — makes their DE background visible. |
+| Experiment tracking & model registry | **MLflow** (3.x) | Registry uses **aliases** (`@champion`, `@challenger`), not the deprecated stages. |
+| Serving | **FastAPI** | Loads `models:/taxi_demand@champion`. Picks up a newly promoted model without a rebuild. |
+| Orchestration | **Apache Airflow** (3.x) | **[Claude's call]** over Prefect: maps directly to MWAA (Amazon Managed Workflows for Apache Airflow), so it carries over to client work. |
+| Drift detection | **Evidently** | HTML reports logged to MLflow as artifacts. |
+| Packaging | **Docker Compose** | Introduced in Chapter 6. Earlier chapters run directly via `uv`. |
+| Python env | **uv**, Python **3.12** | Already installed on Kashyap's Mac. |
+
+### The monthly replay
+
+**[Claude's call]** The replay is driven by **Airflow's own scheduling**: the DAG is `@monthly` from 2024-01 to 2025-12 with catch-up enabled and one active run at a time. Each run processes the month given by its data interval. "Replaying history" is literally an Airflow backfill — this teaches Airflow's data-interval concept, which matters on MWAA.
+
+### Retrain and promotion rules **[Claude's call]**
+
+- **Performance is the primary trigger** (forecasting gets ground truth within a month, so we can measure accuracy directly): retrain when champion WAPE on the new month is worse than its training-time WAPE by more than a threshold (start at 10% relative, configurable).
+- **Drift is the secondary trigger:** retrain when Evidently flags dataset drift on the new month.
+- **Drift reference = the same calendar month one year earlier**, not the whole training window. Comparing December against a 12-month average would flag "drift" every month just from seasonality, making the rule fire constantly and teaching nothing.
+- **Train** on a rolling window of the most recent 12 months.
+- **Promote** the challenger only if its WAPE beats the champion's on the same most-recent-month holdout **and** beats the seasonal-naive baseline. Otherwise keep the champion and record why.
+- Every decision (retrain yes/no, promote yes/no, reason) is logged to MLflow so the history is auditable.
+
+### Monitoring view **[Claude's call]**
+
+No extra dashboard tool. Champion WAPE per month is logged to MLflow as a metric with `step = month index`, so MLflow's own charts show performance over time. Evidently HTML reports are MLflow artifacts. The final chapter produces one static chart (WAPE over 24 months, retrain/promotion events marked) for the README.
+
+## 7. Chapters
+
+| # | Chapter | Main tool | Runnable outcome |
+|---|---|---|---|
+| 0 | Project setup | uv | `uv run` works; repo layout explained |
+| 1 | Get the data, explore it | DuckDB | Download 2023 + first replay month; explore demand patterns with SQL; congestion-pricing check (Jan 2025 vs Jan 2024) |
+| 2 | Build features | dbt | `dbt build` produces `zone_hour_demand` and `demand_features`, tests pass |
+| 3 | Train & track experiments | MLflow | Baseline + LightGBM runs visible in MLflow UI with params, metrics, artifacts |
+| 4 | Version & promote models | MLflow Registry | Registered model with `@champion` alias; promotion script with rules |
+| 5 | Serve predictions | FastAPI | `curl` returns a forecast for a zone + hour; `/model-info` shows version |
+| 6 | Schedule the monthly cycle | Airflow + Docker Compose | One month runs end-to-end as a DAG; all services in Compose |
+| 7 | Detect drift | Evidently | Drift report per month in MLflow; retrain rule uses it |
+| 8 | Close the loop | All | Full 24-month backfill runs; README chart shows drift + retrains |
+| 9 | How this maps to AWS (theory only) | — | Table + diagram: SageMaker Managed MLflow, MWAA, ECS/Fargate, S3, Redshift — useful for client conversations |
+
+## 8. Constraints and conventions
+
+From Kashyap's standards:
+- dbt layers named **`raw` → `clean` → `prod`**. `clean` = rename, cast, deduplicate only — no business logic (filtering bad trips belongs in `prod`).
+- `unique` + `not_null` tests on every primary key (composite keys via a combined-column test).
+- YAML docs for every `prod` model and column.
+- Source freshness: TLC data is historical and replayed, so wall-clock freshness doesn't apply. **[Claude's call]** Replace with a dbt test that the replayed month's rows exist and fall inside that month. Document why in Chapter 2.
+- No comments in code unless the *why* is non-obvious (the chapter guides carry the explanation instead).
+- Don't over-engineer: no abstractions, plugins, or config frameworks beyond what a chapter needs.
+- Small, focused commits, conventional commit messages.
+- Python tests (pytest) for the decision logic: retrain rule, promotion rule, metric calculation.
+
+## 9. Environment
+
+- Apple M5 Mac, 16 GB RAM, 10 cores, ~278 GB free.
+- `uv` 0.13 and Python 3.12 available. Docker Desktop installed but **not running** today — needed from Chapter 6.
+- Everything runs locally, no cloud costs.
+- `gh` CLI not installed; Kashyap pushes to GitHub themselves when ready.
+
+## 10. Left to the builder
+
+- Exact repo layout and file names.
+- Exact library versions (pin them; prefer latest stable).
+- Exact feature list beyond the ones named, and LightGBM hyperparameters (keep a small, explainable set).
+- How the API gets features for a request (must not conflict with DuckDB's single-writer lock while Airflow is writing — e.g. read a small exported "latest features" file).
+- Airflow deployment mode inside Compose (simplest that works on a 16 GB Mac).
+- MLflow backend store (SQLite is fine) and artifact store (local volume).
+
+## 11. Open questions (defaults in use)
+
+| Question | Default |
+|---|---|
+| Deploy to AWS too? | No — local only; Chapter 9 is a theory mapping to AWS. |
+| Permanent repo location / GitHub name | Lives in the session folder for now; suggested name `taxi-demand-mlops`. **Must move before Chapter 3** — MLflow records absolute artifact paths, so moving later breaks old runs. Pick a path without spaces (Compose mounts and dbt profiles dislike them). |
+| Congestion-pricing effect turns out flat? | Report honestly; the README story becomes "the loop correctly *didn't* retrain" plus whatever drift the 24 months do show. Revisit after the Chapter 1 check. |

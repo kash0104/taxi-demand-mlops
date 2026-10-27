@@ -1,0 +1,33 @@
+# Taxi Demand MLOps
+
+A closed-loop MLOps system that forecasts NYC yellow-taxi demand — trips per pickup zone per hour, one day ahead — and keeps itself healthy. Each month new data arrives, the system checks whether the live model is still accurate, looks for drift, retrains when needed, and promotes a new model only if it beats the current one.
+
+Everything is open source and runs on a laptop: **dbt + DuckDB** for features, **MLflow** for experiment tracking and the model registry, **FastAPI** for serving, **Airflow** for orchestration, **Evidently** for drift detection.
+
+> Built as a hands-on learning project. Each chapter below explains the concept, walks through the code, and has exercises to run.
+
+## Chapters
+
+| # | Chapter | Tool | Status |
+|---|---|---|---|
+| 0 | [Project setup](docs/chapters/00-project-setup.md) | uv | ✅ |
+| 1 | Get the data, explore it | DuckDB | — |
+| 2 | Build features | dbt | — |
+| 3 | Train & track experiments | MLflow | — |
+| 4 | Version & promote models | MLflow Registry | — |
+| 5 | Serve predictions | FastAPI | — |
+| 6 | Schedule the monthly cycle | Airflow + Docker Compose | — |
+| 7 | Detect drift | Evidently | — |
+| 8 | Close the loop | All | — |
+| 9 | How this maps to AWS | — | — |
+
+## How to run
+
+Requires [uv](https://docs.astral.sh/uv/).
+
+```bash
+uv sync
+uv run pytest
+```
+
+More steps arrive with each chapter.

@@ -1,0 +1,69 @@
+import argparse
+import shutil
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+from taxi_mlops.config import RAW_DIR, TRIP_URL_TEMPLATE, ZONES_URL
+from taxi_mlops.months import month_range
+
+
+def trip_url(month: str) -> str:
+    return TRIP_URL_TEMPLATE.format(month=month)
+
+
+def download(url: str, dest: Path) -> Path:
+    if dest.exists():
+        return dest
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    # Write to a side file and rename at the end, so an interrupted download
+    # never leaves a half-written Parquet file for dbt to choke on.
+    part = dest.with_name(dest.name + ".part")
+    try:
+        with urlopen(Request(url, headers={"User-Agent": "taxi-demand-mlops"})) as response, part.open("wb") as f:
+            shutil.copyfileobj(response, f)
+    except HTTPError as e:
+        part.unlink(missing_ok=True)
+        raise RuntimeError(
+            f"Could not download {url}: HTTP {e.code}. "
+            "NYC TLC publishes each month about 2 months late, so check that the month exists."
+        ) from e
+    except BaseException:
+        part.unlink(missing_ok=True)
+        raise
+    part.rename(dest)
+    return dest
+
+
+def download_month(month: str, dest_dir: Path = RAW_DIR) -> Path:
+    return download(trip_url(month), dest_dir / f"yellow_tripdata_{month}.parquet")
+
+
+def download_zones(dest_dir: Path = RAW_DIR) -> Path:
+    return download(ZONES_URL, dest_dir / "taxi_zone_lookup.csv")
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Download NYC yellow-taxi trip files.")
+    parser.add_argument("start", help="first month, YYYY-MM")
+    parser.add_argument("end", nargs="?", help="last month, YYYY-MM (defaults to start)")
+    parser.add_argument("--dest", type=Path, default=RAW_DIR, help="folder to save into")
+    args = parser.parse_args(argv)
+
+    try:
+        months = month_range(args.start, args.end or args.start)
+    except ValueError as e:
+        parser.error(str(e))
+    existing = set(args.dest.glob("*"))
+
+    def report(path: Path) -> None:
+        status = "already present" if path in existing else "downloaded"
+        print(f"{status:>15}  {path.name}")
+
+    report(download_zones(args.dest))
+    for month in months:
+        report(download_month(month, args.dest))
+
+
+if __name__ == "__main__":
+    main()

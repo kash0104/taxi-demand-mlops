@@ -121,7 +121,7 @@ Creates `.venv/` and installs the exact versions from `uv.lock`.
 ```bash
 uv run pytest -v
 ```
-Expect: 3 passed.
+Expect: every test passes. (Chapter 0 alone adds 3 tests; later chapters add more, so the count grows.)
 
 ```bash
 uv run python -c "from taxi_mlops import config; print(config.RAW_DIR)"

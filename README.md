@@ -11,7 +11,7 @@ Everything is open source and runs on a laptop: **dbt + DuckDB** for features, *
 | # | Chapter | Tool | Status |
 |---|---|---|---|
 | 0 | [Project setup](docs/chapters/00-project-setup.md) | uv | ✅ |
-| 1 | Get the data, explore it | DuckDB | — |
+| 1 | [Get the data, explore it](docs/chapters/01-get-the-data.md) | DuckDB | ✅ |
 | 2 | Build features | dbt | — |
 | 3 | Train & track experiments | MLflow | — |
 | 4 | Version & promote models | MLflow Registry | — |
@@ -28,6 +28,8 @@ Requires [uv](https://docs.astral.sh/uv/).
 ```bash
 uv sync
 uv run pytest
+uv run python -m taxi_mlops.ingest 2023-01 2024-01     # ~650 MB of NYC taxi data
+uv run python -m taxi_mlops.explore
 ```
 
 More steps arrive with each chapter.

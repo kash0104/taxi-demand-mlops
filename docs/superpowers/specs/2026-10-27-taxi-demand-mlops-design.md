@@ -185,5 +185,5 @@ From Kashyap's standards:
 | Question | Default |
 |---|---|
 | Deploy to AWS too? | No — local only; Chapter 9 is a theory mapping to AWS. |
-| Permanent repo location / GitHub name | Lives in the session folder for now; suggested name `taxi-demand-mlops`. **Must move before Chapter 3** — MLflow records absolute artifact paths, so moving later breaks old runs. Pick a path without spaces (Compose mounts and dbt profiles dislike them). |
-| Congestion-pricing effect turns out flat? | Report honestly; the README story becomes "the loop correctly *didn't* retrain" plus whatever drift the 24 months do show. Revisit after the Chapter 1 check. |
+| Permanent repo location / GitHub name | **Resolved:** `~/Projects/taxi-demand-mlops` (moved 2026-10-27, before Chapter 3). |
+| Congestion-pricing effect turns out flat? | **Resolved — not flat.** Jan 2024→Jan 2025: +17% total, Yellow Zone +16%, Boro Zone +73%, Airports flat, vs −3% total in the normal year before. The shift is real but *upward* — opposite to the naive guess. Plan unchanged. |

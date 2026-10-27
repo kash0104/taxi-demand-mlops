@@ -104,3 +104,14 @@ def test_main_rejects_bad_month_with_usage_error(tmp_path, capsys):
 
     assert "YYYY-MM" in capsys.readouterr().err
     assert list(tmp_path.iterdir()) == []
+
+
+def test_main_reports_unpublished_month_without_traceback(tmp_path, monkeypatch, capsys):
+    url_error = HTTPError("https://example.test", 403, "Forbidden", {}, None)
+    monkeypatch.setattr(ingest, "urlopen", FakeUrlopen(error=url_error))
+
+    with pytest.raises(SystemExit) as excinfo:
+        ingest.main(["2030-01", "--dest", str(tmp_path)])
+
+    assert excinfo.value.code != 0
+    assert "HTTP 403" in capsys.readouterr().err

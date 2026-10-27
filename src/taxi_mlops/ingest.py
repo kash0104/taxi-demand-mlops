@@ -60,9 +60,12 @@ def main(argv: list[str] | None = None) -> None:
         status = "already present" if path in existing else "downloaded"
         print(f"{status:>15}  {path.name}")
 
-    report(download_zones(args.dest))
-    for month in months:
-        report(download_month(month, args.dest))
+    try:
+        report(download_zones(args.dest))
+        for month in months:
+            report(download_month(month, args.dest))
+    except RuntimeError as e:
+        parser.exit(1, f"error: {e}\n")
 
 
 if __name__ == "__main__":

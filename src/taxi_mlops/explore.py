@@ -64,6 +64,7 @@ def hourly_profile(con: duckdb.DuckDBPyConnection, raw_dir: Path = RAW_DIR) -> d
         with hourly as (
             select date_trunc('hour', tpep_pickup_datetime) as pickup_hour, count(*) as trips
             from {_trips(raw_dir)}
+            where strftime(tpep_pickup_datetime, '%Y-%m') = {FILE_MONTH}
             group by pickup_hour
         )
         select

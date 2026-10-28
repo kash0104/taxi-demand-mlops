@@ -80,3 +80,20 @@ def test_congestion_check_pct_change_across_schemas(con, before_after):
 def test_cbd_fee_share(con, before_after):
     _, after, _ = before_after
     assert explore.cbd_fee_share(con, after).fetchall() == [(0.5,)]
+
+
+def test_files_with_different_schemas_read_together(tmp_path, con):
+    # Jan 2023 files say airport_fee; later files say Airport_fee; 2025 adds cbd_congestion_fee.
+    con.execute(f"""
+        COPY (SELECT TIMESTAMP '2023-01-05 08:00' AS tpep_pickup_datetime, 1 AS PULocationID, 1.25 AS airport_fee)
+        TO '{tmp_path}/yellow_tripdata_2023-01.parquet'
+    """)
+    con.execute(f"""
+        COPY (SELECT TIMESTAMP '2025-01-05 08:00' AS tpep_pickup_datetime, 1 AS PULocationID,
+                     1.75 AS Airport_fee, 0.75 AS cbd_congestion_fee)
+        TO '{tmp_path}/yellow_tripdata_2025-01.parquet'
+    """)
+
+    assert explore.trips_per_month(con, tmp_path).fetchall() == [("2023-01", 1), ("2025-01", 1)]
+    rows = con.sql(f"select count(cbd_congestion_fee), count(airport_fee) from {explore._trips(tmp_path)}").fetchall()
+    assert rows == [(1, 2)]

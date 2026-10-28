@@ -1,3 +1,6 @@
+-- A table, not a view: a view would keep a relative path to the CSV and only work when queried from dbt/.
+{{ config(materialized='table') }}
+
 with source as (
     select * from {{ source('tlc', 'taxi_zones') }}
 ),

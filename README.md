@@ -35,6 +35,12 @@ uv run python -m taxi_mlops.explore --congestion
 (cd dbt && uv run dbt build)                         # features → data/warehouse.duckdb
 ```
 
+Browse the warehouse in DuckDB's web UI (read-only; stop it with Ctrl-C before any `dbt build`):
+
+```bash
+uv run python -m taxi_mlops.duckdb_ui                 # opens http://localhost:4213
+```
+
 Train (from the project folder: MLflow tracking server in one terminal, training in another):
 
 ```bash

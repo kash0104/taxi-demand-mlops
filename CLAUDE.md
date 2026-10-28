@@ -17,6 +17,7 @@ uv run python -m taxi_mlops.ingest START [END] [--dest DIR]
 uv run python -m taxi_mlops.explore [--congestion]
 (cd dbt && uv run dbt build)                 # always run dbt from dbt/ (paths are ../data/...); run everything else from the root
 uv run mlflow server --backend-store-uri sqlite:///mlflow/mlflow.db --artifacts-destination mlflow/artifacts --host 127.0.0.1 --port 5050
+uv run python -m taxi_mlops.duckdb_ui          # DuckDB web UI on :4213; warehouse attached READ_ONLY in an in-memory session (UI needs a writable session for its notebooks); blocks dbt build while open
 uv run python -m taxi_mlops.train [--model baseline] [--holdout-month YYYY-MM] [--drop-feature F]
 ```
 

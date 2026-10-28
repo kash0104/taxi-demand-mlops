@@ -228,6 +228,20 @@ con.close()
 ```
 Always `con.close()` (or exit Python) before running dbt again. See experiment 3.
 
+### Browse it in the DuckDB UI
+
+DuckDB has a web UI for clicking through tables and running SQL. From the project root:
+
+```bash
+uv run python -m taxi_mlops.duckdb_ui
+```
+
+Your browser opens http://localhost:4213. In the left panel, under **Attached databases → warehouse**, you'll find `raw` (the holiday seed), `clean` (`stg_*`) and `prod` (`fct_zone_hour_demand`, `mart_demand_features`). Click a table to preview it, or start a notebook (**+** next to *Notebooks*) and run SQL. Use full names like `warehouse.prod.mart_demand_features`.
+
+- The warehouse is attached **read-only**, so nothing you do in the UI can change it.
+- The UI's web page is downloaded from DuckDB's site, but your queries run on your laptop. You don't need to sign in to MotherDuck.
+- While the UI is open, `dbt build` fails with the lock error (experiment 3 below). Press **Ctrl-C** in its terminal first.
+
 ### Try this
 
 1. **Break a lag.** In `models/prod/mart_demand_features.sql`, change `lag(demand.trips, 24)` to `lag(demand.trips, 23)`. Run:

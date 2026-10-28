@@ -144,7 +144,7 @@ No extra dashboard tool. Champion WAPE per month is logged to MLflow as a metric
 | 0 | Project setup | uv | `uv run` works; repo layout explained |
 | 1 | Get the data, explore it | DuckDB | Download 2023 + first replay month; explore demand patterns with SQL; congestion-pricing check (Jan 2025 vs Jan 2024) |
 | 2 | Build features | dbt | `dbt build` produces `fct_zone_hour_demand` and `mart_demand_features`, tests pass |
-| 3 | Train & track experiments | MLflow | Baseline + LightGBM runs visible in MLflow UI with params, metrics, artifacts |
+| 3 | Train & track experiments | MLflow | Baseline + gradient-boosted runs visible in MLflow UI with params, metrics, artifacts |
 | 4 | Version & promote models | MLflow Registry | Registered model with `@champion` alias; promotion script with rules |
 | 5 | Serve predictions | FastAPI | `curl` returns a forecast for a zone + hour; `/model-info` shows version |
 | 6 | Schedule the monthly cycle | Airflow + Docker Compose | One month runs end-to-end as a DAG; all services in Compose |
@@ -175,7 +175,7 @@ From Kashyap's standards:
 
 - Exact repo layout and file names.
 - Exact library versions (pin them; prefer latest stable).
-- Exact feature list beyond the ones named, and LightGBM hyperparameters (keep a small, explainable set).
+- Exact feature list beyond the ones named, and model hyperparameters (keep a small, explainable set).
 - How the API gets features for a request (must not conflict with DuckDB's single-writer lock while Airflow is writing — e.g. read a small exported "latest features" file).
 - Airflow deployment mode inside Compose (simplest that works on a 16 GB Mac).
 - MLflow backend store (SQLite is fine) and artifact store (local volume).
@@ -214,4 +214,6 @@ Calls Claude made on Kashyap's behalf during implementation, each with what it c
 - B. A missing month is reported only indirectly (as 44,184 lag mismatches). Fix: a "no gaps in arrived months" test that names the missing month.
 - C. The `us_federal_holidays` seed has no YAML docs.
 
-**Carry into the Chapter 6 plan:** pass the replay month to dbt as a variable and test that it arrived; make the data folder configurable by environment variable (for Docker); consider an incremental trips model if builds get slow (about 3× data by 2025-12).
+**Carry into the Chapter 4 plan:** return the logged model URI from `train.main`; filter promotion candidates on `params.model = 'hgb'` (baseline runs have no model); a `score(model, month)` helper so the champion can be re-scored on the challenger's holdout month; consider requiring `git_dirty = false` to promote.
+
+**Carry into the Chapter 6 plan:** always call `train.main([...])` with an explicit argument list (argv=None would read the Airflow worker's own arguments); consider raising exceptions from a core function and keeping `parser.exit` only in the CLI wrapper. Also:  pass the replay month to dbt as a variable and test that it arrived; make the data folder configurable by environment variable (for Docker); consider an incremental trips model if builds get slow (about 3× data by 2025-12).

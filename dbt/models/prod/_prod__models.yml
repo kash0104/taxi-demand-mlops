@@ -58,7 +58,7 @@ models:
                 to: ref('fct_zone_hour_demand')
                 field: zone_hour_sk
       - name: pickup_zone_id
-        description: Taxi zone being forecast (1–263). Used as a categorical feature.
+        description: Taxi zone being forecast (1–263). Used as a numeric feature (Chapter 3 explains why not categorical).
         data_tests: [not_null]
       - name: pickup_hour_at
         description: Hour being forecast, local NYC time.

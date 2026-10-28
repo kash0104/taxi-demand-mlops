@@ -1,4 +1,5 @@
 import argparse
+import hashlib
 import subprocess
 import time
 from pathlib import Path
@@ -16,13 +17,21 @@ from mlflow.models import infer_signature
 from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.inspection import permutation_importance
 
-from taxi_mlops.config import EXPERIMENT_NAME, FEATURES, MLFLOW_TRACKING_URI, PROJECT_ROOT, TARGET, WAREHOUSE_PATH
+from taxi_mlops.config import (
+    EXPERIMENT_NAME,
+    FEATURES,
+    MLFLOW_DIR,
+    MLFLOW_TRACKING_URI,
+    PROJECT_ROOT,
+    TARGET,
+    WAREHOUSE_PATH,
+)
 from taxi_mlops.features import available_months, load_features, training_window
 from taxi_mlops.metrics import evaluate
 
 SERVER_COMMAND = (
-    "uv run mlflow server --backend-store-uri sqlite:///mlflow/mlflow.db "
-    "--artifacts-destination mlflow/artifacts --host 127.0.0.1 --port 5050"
+    f"uv run mlflow server --backend-store-uri sqlite:///{MLFLOW_DIR}/mlflow.db "
+    f"--artifacts-destination {MLFLOW_DIR}/artifacts --host 127.0.0.1 --port 5050"
 )
 SHOWCASE_ZONE = 132  # JFK — busiest zone, so its chart is easy to read
 
@@ -52,10 +61,21 @@ def server_is_up(uri: str) -> bool:
 
 
 def git_state() -> dict[str, str]:
-    def git(*args: str) -> str:
-        return subprocess.run(["git", *args], cwd=PROJECT_ROOT, capture_output=True, text=True).stdout.strip()
+    # "unknown" rather than a guess: a wrong git_dirty=false would let code nobody can identify be promoted.
+    try:
+        commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=PROJECT_ROOT, capture_output=True, text=True)
+        status = subprocess.run(["git", "status", "--porcelain"], cwd=PROJECT_ROOT, capture_output=True, text=True)
+    except OSError:
+        return {"git_commit": "unknown", "git_dirty": "unknown"}
+    if commit.returncode != 0 or status.returncode != 0:
+        return {"git_commit": "unknown", "git_dirty": "unknown"}
+    return {"git_commit": commit.stdout.strip(), "git_dirty": str(bool(status.stdout.strip())).lower()}
 
-    return {"git_commit": git("rev-parse", "HEAD") or "unknown", "git_dirty": str(bool(git("status", "--porcelain"))).lower()}
+
+def data_hash(df: pd.DataFrame) -> str:
+    """Fingerprint of every row and value, so any change to the data gives a different hash."""
+    row_hashes = pd.util.hash_pandas_object(df, index=False).to_numpy()
+    return hashlib.sha256(row_hashes.tobytes()).hexdigest()[:16]
 
 
 def fit_model(train: pd.DataFrame, features: list[str], args: argparse.Namespace) -> HistGradientBoostingRegressor:
@@ -114,6 +134,8 @@ def main(argv: list[str] | None = None) -> str:
         parser.exit(1, f"error: no MLflow server at {args.tracking_uri}. Start one in another terminal:\n  {SERVER_COMMAND}\n")
     try:
         available = available_months(args.warehouse)
+        if not available:
+            raise ValueError(f"{args.warehouse} has no months with trips yet. Build it: cd dbt && uv run dbt build")
         holdout_month = args.holdout_month or available[-1]
         train_months = training_window(holdout_month, available)
         train = load_features(train_months, args.warehouse)
@@ -139,6 +161,8 @@ def main(argv: list[str] | None = None) -> str:
             "features": ",".join(features),
             "n_train_rows": len(train),
             "n_holdout_rows": len(holdout),
+            "train_data_hash": data_hash(train),
+            "holdout_data_hash": data_hash(holdout),
         })
         mlflow.log_input(mlflow.data.from_pandas(train, name=f"mart_demand_features {train_months[0]}..{train_months[-1]}",
                                                  targets=TARGET), context="training")

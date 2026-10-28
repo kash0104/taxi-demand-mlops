@@ -32,10 +32,10 @@ uv run python -m taxi_mlops.ingest 2023-01 2024-01     # ~650 MB of NYC taxi dat
 uv run python -m taxi_mlops.explore
 uv run python -m taxi_mlops.ingest 2025-01 --dest data/peek   # look-ahead file, only for the congestion check
 uv run python -m taxi_mlops.explore --congestion
-cd dbt && uv run dbt build                           # features → data/warehouse.duckdb
+(cd dbt && uv run dbt build)                         # features → data/warehouse.duckdb
 ```
 
-Train (MLflow tracking server in one terminal, training in another):
+Train (from the project folder: MLflow tracking server in one terminal, training in another):
 
 ```bash
 uv run mlflow server --backend-store-uri sqlite:///mlflow/mlflow.db --artifacts-destination mlflow/artifacts --host 127.0.0.1 --port 5050

@@ -15,7 +15,7 @@ uv sync                                      # Python 3.12 env from uv.lock
 uv run pytest                                # Python tests
 uv run python -m taxi_mlops.ingest START [END] [--dest DIR]
 uv run python -m taxi_mlops.explore [--congestion]
-cd dbt && uv run dbt build                   # always run dbt from dbt/ (paths are ../data/...)
+(cd dbt && uv run dbt build)                 # always run dbt from dbt/ (paths are ../data/...); run everything else from the root
 uv run mlflow server --backend-store-uri sqlite:///mlflow/mlflow.db --artifacts-destination mlflow/artifacts --host 127.0.0.1 --port 5050
 uv run python -m taxi_mlops.train [--model baseline] [--holdout-month YYYY-MM] [--drop-feature F]
 ```
@@ -28,7 +28,7 @@ uv run python -m taxi_mlops.train [--model baseline] [--holdout-month YYYY-MM] [
 - Day-ahead rule: every feature uses only hours that *started* ≥ 24h before the target hour (lag_24h finishes 23h before), so a midnight forecast covers the whole next day.
 - Serving (Ch5): `mart_demand_features` will also emit rows for the 24 hours after the last arrived hour (trips null) so serving uses the same dbt feature logic; training must filter `trips is not null`.
 - DuckDB: one writer process OR many readers, never both — close Python connections before `dbt build`. DuckDB 2.0 relations have no `fetchone()`; use `fetchall()`.
-- Model: sklearn `HistGradientBoostingRegressor(loss="poisson")` — LightGBM/XGBoost need `libomp` (not installed). `pickup_zone_id` is numeric (sklearn categoricals cap at 255). Saved via skops: `skops_trusted_types` must list `TreePredictor`.
+- Model: sklearn `HistGradientBoostingRegressor(loss="poisson")` — LightGBM/XGBoost need `libomp` (not installed). `pickup_zone_id` is numeric (sklearn categoricals cap at 255). `load_features` casts int32→int64 so the model signature matches plain Python/JSON ints. Each run logs `train_data_hash`/`holdout_data_hash` (full-data fingerprint; MLflow's digest samples only 10k rows). `git_state` returns "unknown" when git fails. Saved via skops: `skops_trusted_types` must list `TreePredictor`.
 - MLflow 3.17 on port 5050 (5000 = macOS AirPlay); UI opens in GenAI view — switch to "Model training". Time-based split: holdout = latest month, train = 12 months before.
 - dbt-core is pinned `>=1.11.16,<1.12`: 1.12's `dbt-core-experimental-parser` sdist hangs on install here.
 - Progress dashboard: `.dashboard/index.html` (git-ignored). Plan ledger: `.superpowers/sdd/` (git-ignored).

@@ -14,20 +14,26 @@ def _connect(warehouse: Path) -> duckdb.DuckDBPyConnection:
         return duckdb.connect(str(warehouse), read_only=True)
     except duckdb.IOException as e:
         raise RuntimeError(
-            f"Could not open {warehouse}: another process has it open (a running dbt build, or a Python shell). "
-            "Close it and retry."
+            f"Could not open {warehouse}. If another process has it open (a running dbt build, or a Python shell), "
+            f"close it and retry. DuckDB said: {e}"
         ) from e
 
 
-def available_months(warehouse: Path = WAREHOUSE_PATH) -> list[str]:
+def _query(warehouse: Path, sql: str, params: dict | None = None) -> duckdb.DuckDBPyConnection:
     con = _connect(warehouse)
     try:
-        rows = con.execute(
-            "select distinct month from prod.mart_demand_features where trips is not null order by month"
-        ).fetchall()
-    finally:
+        return con.execute(sql, params)
+    except duckdb.CatalogException as e:
         con.close()
-    return [month for (month,) in rows]
+        raise RuntimeError(f"{warehouse} has no prod.mart_demand_features table yet. Build it: cd dbt && uv run dbt build") from e
+
+
+def available_months(warehouse: Path = WAREHOUSE_PATH) -> list[str]:
+    result = _query(warehouse, "select distinct month from prod.mart_demand_features where trips is not null order by month")
+    try:
+        return [month for (month,) in result.fetchall()]
+    finally:
+        result.close()
 
 
 def training_window(holdout_month: str, available: list[str], n: int = TRAIN_MONTHS) -> list[str]:
@@ -43,18 +49,22 @@ def training_window(holdout_month: str, available: list[str], n: int = TRAIN_MON
 
 def load_features(months: list[str], warehouse: Path = WAREHOUSE_PATH) -> pd.DataFrame:
     columns = ", ".join(FEATURES + [TARGET, "month", "pickup_hour_at"])
-    con = _connect(warehouse)
+    # Rows without a full week of history (rolling_mean_7d null) are left out so every feature is
+    # complete; rows with trips null are future hours waiting to be forecast, not training data.
+    result = _query(
+        warehouse,
+        f"""
+        select {columns}
+        from prod.mart_demand_features
+        where list_contains($months, month) and trips is not null and rolling_mean_7d is not null
+        order by pickup_zone_id, pickup_hour_at
+        """,
+        {"months": months},
+    )
     try:
-        # Rows without a full week of history (rolling_mean_7d null) are left out so every feature is
-        # complete; rows with trips null are future hours waiting to be forecast, not training data.
-        return con.execute(
-            f"""
-            select {columns}
-            from prod.mart_demand_features
-            where list_contains($months, month) and trips is not null and rolling_mean_7d is not null
-            order by pickup_zone_id, pickup_hour_at
-            """,
-            {"months": months},
-        ).df()
+        df = result.df()
     finally:
-        con.close()
+        result.close()
+    # DuckDB INTEGER arrives as int32, but plain Python, CSV and JSON integers are int64. The model's
+    # signature copies these types, so train on the types the API will actually send.
+    return df.astype({column: "int64" for column in df.select_dtypes("int32").columns})

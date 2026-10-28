@@ -53,7 +53,7 @@ A **decision tree** asks yes/no questions ("is `lag_24h` > 120?", "is it after 6
 
 We use scikit-learn's `HistGradientBoostingRegressor`, the same algorithm family as LightGBM (it "bins" each feature into at most 255 buckets to train fast). It trains on 2.25 million rows in about 9 seconds.
 
-*Why not LightGBM itself?* On this Mac, LightGBM and XGBoost both need an extra system library (`libomp`, via `brew install libomp`), and the same again inside Docker later. scikit-learn needs nothing extra. Swapping later is a one-line change.
+*Why not LightGBM itself?* On this Mac, LightGBM and XGBoost both need an extra system library (`libomp`, via `brew install libomp`), and the same again inside Docker later. scikit-learn needs nothing extra. Swapping later is a small change: install `libomp`, swap the model class, and save it with MLflow's LightGBM support instead of its scikit-learn support.
 
 **`loss="poisson"`** tells the model the target is a **count**:
 - It can never be negative.
@@ -102,7 +102,7 @@ Each run records everything needed to recreate it:
 | Ingredient | Where it's recorded |
 |---|---|
 | Code | `git_commit` tag, plus `git_dirty` (`true` means there were uncommitted edits, so the code isn't exactly any commit) |
-| Data | `train_start`/`train_end`/`holdout_month` params, plus the logged datasets (with a fingerprint, the *digest*) |
+| Data | `train_start`/`train_end`/`holdout_month` params, plus `train_data_hash` / `holdout_data_hash`: a fingerprint of **every row and value** (change one number and the hash changes). MLflow's own dataset *digest* only samples the first 10,000 rows, so it can miss changes elsewhere. |
 | Libraries | `uv.lock`. MLflow also exports it with the model ("Exported 121 dependencies via uv") |
 | Randomness | `random_state=42` in code: same inputs, same model |
 | Settings | parameters |
@@ -125,7 +125,7 @@ Three formulas, plus `evaluate()`, which returns all three as a dict. `wape` rai
 - `training_window(holdout, available)` returns the 12 months before the holdout, or an error naming the first missing month.
 - `load_features(months)` opens the warehouse **read-only**, reads the rows, and **always closes it** (the `finally` block). Remember DuckDB's one-writer-or-many-readers rule from Chapter 2. If dbt is building, you get a clear message instead of a lock traceback.
 
-Rows without a full week of history (`rolling_mean_7d` null, the first 8 days of 2023) are left out, so every feature is always filled.
+Rows without a full week of history (`rolling_mean_7d` null, the first 8 days of 2023) are left out, so every feature is always filled. Whole-number columns are converted from DuckDB's 32-bit to 64-bit integers, the type plain Python and JSON use, so the model's input contract matches what the API will send.
 
 ### `src/taxi_mlops/train.py`
 
@@ -185,7 +185,11 @@ Holdout **January 2024** (195,672 zone-hours). Training **Jan–Dec 2023** (2,25
 
 What this tells us:
 - **The model clearly beats the baseline:** 22% less error.
-- **Yesterday matters most.** `lag_24h` dominates, which lets the model react within a day when demand shifts. In the chart below, demand on 9–10 January fell well below the week before. The baseline (orange, dashed) blindly repeats last week; the model (blue) follows reality much more closely.
+- **Yesterday matters most.** `lag_24h` dominates, so the model reacts **one day later** when demand shifts. You can see this in the chart below.
+  - On **9 January** demand suddenly fell well below the week before. Neither forecast saw it coming: both are made a day ahead, from data up to the previous midnight.
+  - On **10 January** the model (blue) had seen the drop through `lag_24h` and forecast much lower, close to reality, while the baseline (orange, dashed) still repeated last week.
+
+  That one-day delay *is* the day-ahead rule in action.
 - **Shuffling a feature is not the same as removing it.** Shuffling `lag_168h` hurts (2.28), but retraining *without* it barely changes WAPE (0.217 → 0.220). The other lags carry overlapping information, so a retrained model compensates. Permutation importance asks "how much does *this* model rely on it?", not "do we need it at all?". That's a classic interview question.
 - **Bigger trees helped.** 15 leaves (0.230) vs 63 (0.217).
 
@@ -212,7 +216,7 @@ uv run python -m taxi_mlops.train --model baseline
 ```bash
 uv run python -m taxi_mlops.train
 ```
-Each prints its WAPE against the baseline. You'll also see a warning starting `Hint: Inferred schema contains integer column(s)`. MLflow is pointing out that whole-number columns can't hold missing values. Our serving rows never have missing lags, so it's safe to ignore. You may also see `Failed to resolve installed pip version`, which is harmless: uv environments don't include pip.
+Each prints its WAPE against the baseline. You'll also see a warning starting `Hint: Inferred schema contains integer column(s)`. MLflow is pointing out that the model's **signature** (its contract for inputs) now insists on whole numbers, which can't hold missing values. Our serving rows never have missing lags, so we're fine. Types matter here, though: `load_features` turns DuckDB's 32-bit integers into 64-bit ones, because that's what plain Python and JSON send. A model signed for 32-bit integers would reject the API's requests in Chapter 5. You may also see `Failed to resolve installed pip version`, which is harmless: uv environments don't include pip.
 
 **Open the UI:** go to http://127.0.0.1:5050.
 1. Click **Model training** (top left). MLflow 3 opens on its GenAI view by default.
@@ -221,7 +225,7 @@ Each prints its WAPE against the baseline. You'll also see a warning starting `H
 4. **Columns** → add `holdout_wape` and `baseline_holdout_wape`, then sort by WAPE.
 5. Tick two or more runs → **Compare**: parameters side by side, plus charts.
 6. Click a run:
-   - **Overview:** metrics, parameters, the logged model, **Datasets** (training and holdout, each with its digest) and **Tags** (find `git_commit` and `git_dirty`). Under *About this run*, MLflow also records the source file, branch and commit by itself.
+   - **Overview:** metrics, parameters, the logged model, **Datasets** (training and holdout) and **Tags** (find `git_commit` and `git_dirty`). Under *About this run*, MLflow also records the source file, branch and commit by itself.
    - **Artifacts** tab: the JFK chart and `feature_importance.csv`
 7. The **Models** tab (left) lists logged models, each linked to the run that made it. **Model registry** is Chapter 4.
 
@@ -233,6 +237,8 @@ Each prints its WAPE against the baseline. You'll also see a warning starting `H
    uv run python -m taxi_mlops.train --max-leaf-nodes 127
    ```
    Which is best? Is the improvement worth the extra training time (`train_seconds`)?
+
+   **A catch worth knowing:** if you pick settings by their January score, January is no longer an honest test, because you've tuned *to* it. Properly, you'd tune on a separate *validation* month and keep the test month untouched. We only have 13 months, so we can't spare one yet. From Chapter 6 on, each newly arriving month is a fresh, untouched test, and that's the honest score.
 2. **Drop a feature.**
    ```bash
    uv run python -m taxi_mlops.train --drop-feature lag_24h
@@ -278,7 +284,7 @@ It tells the model the target is a non-negative count where small values are noi
 <details>
 <summary>5. What does a run record, and which parts make it reproducible?</summary>
 
-Params, metrics, tags, datasets, artifacts and the model. Reproducibility comes from the git commit (plus <code>git_dirty</code>), the data window and dataset digest, <code>uv.lock</code>, and the fixed <code>random_state</code>.
+Params, metrics, tags, datasets, artifacts and the model. Reproducibility comes from the git commit (plus <code>git_dirty</code>), the data window and the full-data hashes (<code>train_data_hash</code>, <code>holdout_data_hash</code>), <code>uv.lock</code>, and the fixed <code>random_state</code>.
 </details>
 
 <details>
@@ -291,6 +297,12 @@ Permutation importance measures how much <em>this trained model</em> relies on t
 <summary>7. Why run a tracking server instead of writing runs to local files?</summary>
 
 Many writers (laptop, Airflow, teammates) share one record; artifacts get location-independent URIs (<code>mlflow-artifacts:/</code>), so moving to Docker doesn't break old runs; and it mirrors managed services like SageMaker Managed MLflow.
+</details>
+
+<details>
+<summary>8. You tried 10 settings and picked the one with the best January WAPE. Why is that January WAPE now too optimistic?</summary>
+
+Because January was used to choose the settings, so it's partly been "trained on". The honest method: choose settings on a validation month, then report on a separate month nobody looked at. Here, each new month arriving in Chapter 6 plays that role.
 </details>
 
 ---

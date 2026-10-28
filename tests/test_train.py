@@ -1,5 +1,7 @@
 import mlflow
+import pandas as pd
 import pytest
+from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 
 from taxi_mlops import train
@@ -45,7 +47,7 @@ def test_baseline_run_logs_metrics_without_model(synthetic_warehouse, tracking_u
     assert metrics["holdout_wape"] == metrics["baseline_holdout_wape"]
     assert "feature_importance.csv" not in {a.path for a in client.list_artifacts(run_id)}
     mlflow.set_tracking_uri(tracking_uri)
-    with pytest.raises(Exception):
+    with pytest.raises(MlflowException):
         mlflow.pyfunc.load_model(f"runs:/{run_id}/model")
 
 
@@ -81,3 +83,52 @@ def test_missing_months_are_named(synthetic_warehouse, tracking_uri, capsys):
         run_training(synthetic_warehouse, tracking_uri, "--holdout-month", "2030-01")
 
     assert "2030-01" in capsys.readouterr().err
+
+
+def test_model_accepts_plain_python_ints(synthetic_warehouse, tracking_uri):
+    run_id = run_training(synthetic_warehouse, tracking_uri)
+
+    mlflow.set_tracking_uri(tracking_uri)
+    model = mlflow.pyfunc.load_model(f"runs:/{run_id}/model")
+    row = {"pickup_zone_id": 132, "hour_of_day": 18, "day_of_week": 2, "is_weekend": False, "is_holiday": False,
+           "lag_24h": 299, "lag_168h": 373, "rolling_mean_7d": 233.5}
+    assert len(model.predict(pd.DataFrame([row]))) == 1
+
+
+def test_run_records_a_fingerprint_of_all_training_rows(synthetic_warehouse, tracking_uri):
+    run_id = run_training(synthetic_warehouse, tracking_uri)
+
+    params = MlflowClient(tracking_uri).get_run(run_id).data.params
+    window = [f"2023-{m:02d}" for m in range(1, 13)]
+    assert params["train_data_hash"] == train.data_hash(load_features(window, synthetic_warehouse))
+
+
+def test_git_state_is_unknown_when_git_is_missing(monkeypatch):
+    def no_git(*args, **kwargs):
+        raise FileNotFoundError("git")
+
+    monkeypatch.setattr(train.subprocess, "run", no_git)
+    assert train.git_state() == {"git_commit": "unknown", "git_dirty": "unknown"}
+
+
+def test_git_state_is_unknown_when_git_refuses(monkeypatch):
+    class Failed:
+        returncode = 128
+        stdout = ""
+
+    monkeypatch.setattr(train.subprocess, "run", lambda *args, **kwargs: Failed())
+    assert train.git_state() == {"git_commit": "unknown", "git_dirty": "unknown"}
+
+
+def test_empty_warehouse_exits_with_dbt_hint(tmp_path, tracking_uri, capsys):
+    import duckdb
+
+    empty = tmp_path / "empty.duckdb"
+    con = duckdb.connect(str(empty))
+    con.execute("create schema prod; create table prod.mart_demand_features (month varchar, trips integer)")
+    con.close()
+
+    with pytest.raises(SystemExit):
+        train.main(["--warehouse", str(empty), "--tracking-uri", tracking_uri])
+
+    assert "dbt build" in capsys.readouterr().err

@@ -1,3 +1,11 @@
+import mlflow
+import pytest
+from mlflow.exceptions import MlflowException
+from mlflow.tracking import MlflowClient
+
+from taxi_mlops import promote, train
+from taxi_mlops.config import FEATURES, MODEL_NAME
+from taxi_mlops.features import load_features
 from taxi_mlops.promote import Decision, decide
 
 
@@ -61,3 +69,160 @@ def test_decide_refuses_when_champion_saw_the_month():
 
 def test_decision_is_a_plain_value():
     assert decide(challenger_wape=0.2, baseline_wape=0.3) == Decision(True, decide(0.2, 0.3).reason)
+
+
+# --- registry integration: SQLite tracking store, synthetic warehouse, clean git ---------------------
+# On the synthetic data: baseline WAPE 0.060, 30 trees 0.058, 100 trees 0.048, 1 tree 0.738.
+
+
+@pytest.fixture
+def env(synthetic_warehouse, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(train, "git_state", lambda: {"git_commit": "abc1234", "git_dirty": "false"})
+    return {"warehouse": str(synthetic_warehouse), "uri": f"sqlite:///{tmp_path}/mlflow.db"}
+
+
+def train_run(env, *args):
+    return train.main(["--warehouse", env["warehouse"], "--tracking-uri", env["uri"], "--max-iter", "30", *args])
+
+
+def promote_run(env, *args):
+    return promote.main(["--warehouse", env["warehouse"], "--tracking-uri", env["uri"], *args])
+
+
+def champion_version(env):
+    return str(MlflowClient(env["uri"]).get_model_version_by_alias(MODEL_NAME, "champion").version)
+
+
+def version_tags(env, version):
+    return MlflowClient(env["uri"]).get_model_version(MODEL_NAME, version).tags
+
+
+def test_first_model_becomes_champion(env):
+    decision = promote_run(env, "--run-id", train_run(env))
+
+    assert decision.promote
+    assert champion_version(env) == "1"
+    assert version_tags(env, "1")["decision"] == "promoted"
+    assert version_tags(env, "1")["holdout_month"] == "2024-01"
+
+
+def test_better_model_takes_over(env):
+    promote_run(env, "--run-id", train_run(env))
+    decision = promote_run(env, "--run-id", train_run(env, "--max-iter", "100"))
+
+    assert decision.promote
+    assert champion_version(env) == "2"
+    assert version_tags(env, "2")["compared_with_version"] == "1"
+
+
+def test_worse_model_is_rejected_and_champion_kept(env):
+    promote_run(env, "--run-id", train_run(env, "--max-iter", "100"))
+    decision = promote_run(env, "--run-id", train_run(env))
+
+    assert not decision.promote
+    assert champion_version(env) == "1"
+    assert str(MlflowClient(env["uri"]).get_model_version_by_alias(MODEL_NAME, "challenger").version) == "2"
+    tags = version_tags(env, "2")
+    assert tags["decision"] == "rejected"
+    assert "version 1" in tags["reason"]
+
+
+def test_model_worse_than_baseline_never_becomes_champion(env):
+    decision = promote_run(env, "--run-id", train_run(env, "--max-iter", "1"))
+
+    assert not decision.promote
+    assert "baseline" in decision.reason
+    with pytest.raises(MlflowException):
+        champion_version(env)
+
+
+def test_promoting_same_run_twice_reuses_version(env):
+    run_id = train_run(env)
+    promote_run(env, "--run-id", run_id)
+    promote_run(env, "--run-id", run_id)
+
+    assert len(MlflowClient(env["uri"]).search_model_versions(f"run_id='{run_id}'")) == 1
+    assert champion_version(env) == "1"
+
+
+def test_default_candidate_is_latest_model_run(env):
+    hgb = train_run(env)
+    train_run(env, "--model", "baseline")
+
+    promote_run(env)
+
+    assert MlflowClient(env["uri"]).get_model_version(MODEL_NAME, "1").run_id == hgb
+
+
+def test_baseline_run_cannot_be_promoted(env, capsys):
+    run_id = train_run(env, "--model", "baseline")
+
+    with pytest.raises(SystemExit):
+        promote_run(env, "--run-id", run_id)
+
+    assert "no model" in capsys.readouterr().err
+
+
+def test_unknown_run_is_named(env, capsys):
+    train_run(env)
+
+    with pytest.raises(SystemExit):
+        promote_run(env, "--run-id", "deadbeef")
+
+    assert "deadbeef" in capsys.readouterr().err
+
+
+def test_champion_that_trained_on_the_month_blocks_comparison(env):
+    promote_run(env, "--run-id", train_run(env))
+    MlflowClient(env["uri"]).set_model_version_tag(MODEL_NAME, "1", "train_end", "2024-01")
+
+    decision = promote_run(env, "--run-id", train_run(env, "--max-iter", "100"))
+
+    assert not decision.promote
+    assert "2024-01" in decision.reason
+
+
+def test_score_matches_the_runs_own_metric(env):
+    run = MlflowClient(env["uri"]).get_run(train_run(env))
+
+    wape = promote.score(run.data.tags["model_uri"], "2024-01", env["warehouse"], env["uri"])
+
+    assert wape == pytest.approx(run.data.metrics["holdout_wape"])
+
+
+def test_score_uses_the_models_own_columns(env):
+    run = MlflowClient(env["uri"]).get_run(train_run(env, "--drop-feature", "lag_168h"))
+
+    wape = promote.score(run.data.tags["model_uri"], "2024-01", env["warehouse"], env["uri"])
+
+    assert wape == pytest.approx(run.data.metrics["holdout_wape"])
+
+
+def test_rollback_moves_champion_and_records_it(env):
+    promote_run(env, "--run-id", train_run(env))
+    promote_run(env, "--run-id", train_run(env, "--max-iter", "100"))
+
+    promote_run(env, "--rollback-to", "1")
+
+    assert champion_version(env) == "1"
+    assert version_tags(env, "1")["decision"] == "manual rollback"
+
+
+def test_rollback_to_missing_version_is_refused(env, capsys):
+    promote_run(env, "--run-id", train_run(env))
+
+    with pytest.raises(SystemExit):
+        promote_run(env, "--rollback-to", "99")
+
+    assert "99" in capsys.readouterr().err
+    assert champion_version(env) == "1"
+
+
+def test_champion_loads_by_alias(env):
+    promote_run(env, "--run-id", train_run(env))
+
+    mlflow.set_tracking_uri(env["uri"])
+    model = mlflow.pyfunc.load_model(f"models:/{MODEL_NAME}@champion")
+    holdout = load_features(["2024-01"], promote.Path(env["warehouse"]))
+    assert len(model.predict(holdout[FEATURES])) == len(holdout)

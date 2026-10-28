@@ -17,3 +17,9 @@ def month_range(start: str, end: str) -> list[str]:
         months.append(current.strftime("%Y-%m"))
         current = (current + datetime.timedelta(days=32)).replace(day=1)
     return months
+
+
+def add_months(month: str, n: int) -> str:
+    start = parse_month(month)
+    index = start.year * 12 + start.month - 1 + n
+    return f"{index // 12:04d}-{index % 12 + 1:02d}"

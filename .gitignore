@@ -7,3 +7,5 @@ dbt/logs/
 dbt/.user.yml
 .dashboard/
 .superpowers/
+mlflow/
+mlruns/

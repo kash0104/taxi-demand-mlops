@@ -84,13 +84,15 @@ def feature_importance(model, holdout: pd.DataFrame, features: list[str]) -> pd.
 
 
 def plot_zone(holdout: pd.DataFrame, predictions: np.ndarray, zone: int, title: str) -> plt.Figure:
-    rows = (holdout["pickup_zone_id"] == zone).to_numpy()
+    # One week (days 8-14) rather than the whole month: a month of hourly lines is unreadable.
+    day = holdout["pickup_hour_at"].dt.day
+    rows = ((holdout["pickup_zone_id"] == zone) & day.between(8, 14)).to_numpy()
     hours = holdout.loc[rows, "pickup_hour_at"]
-    fig, ax = plt.subplots(figsize=(12, 4), facecolor="#fcfcfb")
+    fig, ax = plt.subplots(figsize=(12, 4.5), facecolor="#fcfcfb")
     ax.set_facecolor("#fcfcfb")
-    ax.plot(hours, holdout.loc[rows, TARGET], color="#52514e", linewidth=1.0, label="actual")
-    ax.plot(hours, predictions[rows], color="#2a78d6", linewidth=1.5, label="model")
-    ax.plot(hours, holdout.loc[rows, "lag_168h"], color="#eb6834", linewidth=1.2, linestyle="--",
+    ax.plot(hours, holdout.loc[rows, TARGET], color="#52514e", linewidth=1.2, label="actual")
+    ax.plot(hours, predictions[rows], color="#2a78d6", linewidth=1.8, label="model")
+    ax.plot(hours, holdout.loc[rows, "lag_168h"], color="#eb6834", linewidth=1.4, linestyle="--",
             label="baseline (same hour last week)")
     ax.set_title(title, loc="left", color="#0b0b0b")
     ax.set_ylabel("pickups per hour", color="#52514e")
@@ -98,7 +100,7 @@ def plot_zone(holdout: pd.DataFrame, predictions: np.ndarray, zone: int, title: 
     ax.tick_params(colors="#52514e")
     for side in ("top", "right"):
         ax.spines[side].set_visible(False)
-    ax.legend(loc="upper left", frameon=False, ncols=3, labelcolor="#0b0b0b")
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.1), frameon=False, ncols=3, labelcolor="#0b0b0b")
     fig.tight_layout()
     return fig
 
@@ -171,14 +173,14 @@ def main(argv: list[str] | None = None) -> str:
         mlflow.log_metrics({f"holdout_{name}": value for name, value in metrics.items()})
         mlflow.log_metric("baseline_holdout_wape", baseline_wape)
         if SHOWCASE_ZONE in set(holdout["pickup_zone_id"]):
-            title = f"JFK (zone {SHOWCASE_ZONE}), {holdout_month}: hourly pickups — {run_name}"
+            title = f"JFK (zone {SHOWCASE_ZONE}), {holdout_month} days 8–14: hourly pickups — {run_name}"
             mlflow.log_figure(plot_zone(holdout, predictions, SHOWCASE_ZONE, title), "holdout_jfk.png")
             plt.close("all")
 
     change = (baseline_wape - metrics["wape"]) / baseline_wape
+    verdict = f"{change:.0%} less error than the baseline" if change >= 0 else f"{-change:.0%} MORE error than the baseline"
     print(f"Run {run.info.run_id} ({run_name}) logged to experiment '{EXPERIMENT_NAME}'")
-    print(f"  holdout {holdout_month}  WAPE {metrics['wape']:.3f}   baseline WAPE {baseline_wape:.3f}   "
-          f"({change:+.0%} vs baseline)")
+    print(f"  holdout {holdout_month}: WAPE {metrics['wape']:.3f} vs baseline {baseline_wape:.3f} ({verdict})")
     if args.tracking_uri.startswith("http"):
         print(f"  compare runs at {args.tracking_uri}")
     return run.info.run_id

@@ -6,6 +6,7 @@ Hands-on MLOps learning + portfolio project: forecast NYC yellow-taxi pickups pe
 
 - Claude writes all code; Kashyap learns it. Every chapter ships a guide in `docs/chapters/NN-*.md`: Concept → Code walkthrough → Hands-on (incl. "break it on purpose" experiments) → Check yourself.
 - Chapters are delivered one at a time; the next starts when Kashyap says so.
+- Guides must be understandable by a non-technical reader: one-sentence summary → plain-English story + analogy → real example with real numbers → "what was run, from which folder, what happened, where to see it" → code path with file:line links → flow diagram → FAQ of the questions a learner would ask → hands-on → check yourself. Correct misconceptions explicitly.
 - Every number and experiment claimed in a guide must be verified by actually running it.
 
 ## Commands

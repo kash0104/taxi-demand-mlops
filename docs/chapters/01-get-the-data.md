@@ -83,7 +83,7 @@ Two tiny helpers. `parse_month("2024-03")` turns text into a date and rejects an
 
 The downloader. Three design choices worth knowing — they're standard data-engineering habits:
 
-1. **Atomic writes.** It downloads to `yellow_tripdata_2024-01.parquet.part` and renames to the real name only when the download completes. A rename is instant and all-or-nothing, so a dropped connection or Ctrl-C can never leave a half-file that dbt would later choke on.
+1. **Atomic writes.** It downloads to `yellow_tripdata_2024-01.parquet.part` and renames to the real name only when the download completes. A rename is instant and all-or-nothing. Before renaming, it checks the file is complete: the byte count must match what the server promised (`Content-Length`), and a Parquet file must start and end with the marker bytes `PAR1`. That second check catches a Wi-Fi login page saved by mistake. If anything is wrong, or the download fails or is interrupted with Ctrl-C, the `.part` file is deleted, so a broken file can never sit in `data/raw/` being skipped as "already present".
 2. **Idempotent.** If the file already exists, it's skipped. Running the same command twice gives the same result and does no extra work. Every step in an MLOps pipeline should be safe to re-run, because schedulers retry things.
 3. **Clear failures.** Asking for a month TLC hasn't published yet gives `HTTP 403` from their server; the code turns that into a message that says which URL failed and why that probably happened.
 
@@ -203,7 +203,7 @@ Prints trips per month, stray trips, busiest zones, and the hourly profile.
 ```bash
 uv run python -m taxi_mlops.explore --congestion
 ```
-Prints the January 2024 vs January 2025 comparison.
+Prints the January 2024 vs January 2025 comparison. It needs the January 2025 file in `data/peek/`; on a fresh copy of the project, fetch it first with `uv run python -m taxi_mlops.ingest 2025-01 --dest data/peek`.
 
 ### Query the data yourself
 
@@ -246,7 +246,7 @@ duckdb.sql("describe select * from 'data/peek/yellow_tripdata_2025-01.parquet'")
    ```
    Then `ls data/scratch`. There's no half-written `.parquet` file and no `.part` file — that's the atomic write at work. Clean up with `rm -rf data/scratch`.
 2. **Ask for the future.** `uv run python -m taxi_mlops.ingest 2030-01 --dest data/scratch` — read the error message. Then try a typo: `uv run python -m taxi_mlops.ingest 2024-13`.
-3. **See schema drift.** Run `describe` (above) on a 2023 file and on the 2025 peek file and compare the last few columns. You'll find two differences: 2025 adds `cbd_congestion_fee`, and `airport_fee` was renamed to `Airport_fee`. Real data sources change shape without warning, which is why `union_by_name = true` matters when one query reads both.
+3. **See schema drift.** Run `describe` on `data/raw/yellow_tripdata_2023-01.parquet` and on the 2025 peek file, and compare the last few columns. You'll find two differences: `airport_fee` became `Airport_fee` (from February 2023 on), and 2025 adds `cbd_congestion_fee`. Real data sources change shape without warning, which is why `union_by_name = true` matters when one query reads both.
 
 ---
 
@@ -267,7 +267,7 @@ Running it twice gives the same result as running it once. Schedulers like Airfl
 <details>
 <summary>3. How does the downloader guarantee no half-written files?</summary>
 
-It writes to a <code>.part</code> file and renames it only on success. A rename is atomic; on any error (including Ctrl-C) the <code>.part</code> file is deleted.
+It writes to a <code>.part</code> file, checks the byte count against the server's <code>Content-Length</code> and the <code>PAR1</code> markers, and only then renames it. A rename is atomic; on any error or check failure (including Ctrl-C) the <code>.part</code> file is deleted. The size check matters because Python doesn't raise an error when a server closes the connection early.
 </details>
 
 <details>

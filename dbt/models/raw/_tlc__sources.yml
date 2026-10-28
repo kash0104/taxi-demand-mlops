@@ -9,7 +9,7 @@ sources:
       - name: yellow_trips
         description: >
           Every yellow-taxi trip, one Parquet file per month (yellow_tripdata_YYYY-MM.parquet).
-          Column names vary across years (e.g. 2025 adds cbd_congestion_fee and renames airport_fee), so files
+          Column names vary across files (Jan 2023 has airport_fee, later files Airport_fee; 2025 adds cbd_congestion_fee), so files
           are combined by column name.
         config:
           meta:

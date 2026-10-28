@@ -56,7 +56,7 @@ The story the finished project should tell: *"a data engineer who can run the fu
 **[Kashyap: NYC taxi demand forecasting]**
 
 - **Target:** number of yellow-taxi pickups per **taxi zone** per **hour**.
-- **Framing — day-ahead forecast** **[Claude's call]**: all features must be known at least 24 hours before the target hour (e.g. lag-24h, lag-168h/same hour last week, rolling 7-day mean ending 24h earlier, hour of day, day of week, holiday flag, zone ID). Business story: *"how many cabs should each zone expect tomorrow, hour by hour?"*
+- **Framing — day-ahead forecast** **[Claude's call]**: every feature uses only hours that started at least 24 hours before the target hour, so a forecast made at midnight covers the whole coming day (e.g. lag-24h, lag-168h/same hour last week, rolling 7-day mean ending 24h earlier, hour of day, day of week, holiday flag, zone ID). Business story: *"how many cabs should each zone expect tomorrow, hour by hour?"*
 - **Model:** LightGBM regressor with a Poisson objective (suits count data). **[Claude's call]**
 - **Baseline:** seasonal naive — "same zone, same hour, one week ago." Every model must beat it. Teaches "is the model actually good?" **[Claude's call]**
 - **Metrics:** primary **WAPE** (Weighted Absolute Percentage Error = sum of absolute errors ÷ sum of actuals — comparable across months with different volumes). Also log MAE and RMSE. **[Claude's call]**

@@ -43,9 +43,10 @@ models:
 
   - name: mart_demand_features
     description: >
-      The feature table the model trains on and the API serves from. One row per fct_zone_hour_demand row.
-      Every feature is known at least 24 hours before pickup_hour_at, so a forecast made a day ahead could
-      use it (the "day-ahead rule" — prevents data leakage).
+      The feature table the model trains on (and, from Chapter 5, the source of serving features).
+      One row per fct_zone_hour_demand row. Every feature uses only hours that started at least 24 hours
+      before pickup_hour_at, so a forecast made at midnight can cover the whole coming day
+      (the "day-ahead rule" — prevents data leakage).
     columns:
       - name: zone_hour_sk
         description: Surrogate key "{zone_id}|{YYYY-MM-DD HH}", same as fct_zone_hour_demand.
@@ -95,7 +96,7 @@ models:
           Also the seasonal-naive baseline forecast every model must beat.
       - name: rolling_mean_7d
         description: >
-          Mean hourly trips in the same zone over the 168 hours ending 24 hours before pickup_hour_at.
+          Mean hourly trips in the same zone over the 168 hours starting 191 to 24 hours before pickup_hour_at.
           Null until a full week of such history exists.
       - name: trips
         description: The target — actual trips in this zone and hour (copied from fct_zone_hour_demand).

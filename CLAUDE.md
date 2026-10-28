@@ -23,7 +23,8 @@ cd dbt && uv run dbt build                   # always run dbt from dbt/ (paths a
 - `data/raw/` = months that have "arrived" in the replay; dbt reads every file there. `data/peek/` is for human look-ahead only — the pipeline must never read it (leakage).
 - dbt layers `raw → clean → prod` (schemas of the same names). Armakuni naming: `stg_<source>__<table>`, `fct_`, `mart_`, surrogate keys `*_sk`, timestamps `*_at`, booleans `is_*`.
 - Every model and column documented in YAML; `unique` + `not_null` on keys; FK `relationships`; singular tests in `dbt/tests/` return failing rows. Source freshness is replaced by `assert_every_arrived_month_has_demand` (historical replay).
-- Every feature must be known ≥ 24h before the target hour (day-ahead rule).
+- Day-ahead rule: every feature uses only hours that *started* ≥ 24h before the target hour (lag_24h finishes 23h before), so a midnight forecast covers the whole next day.
+- Serving (Ch5): `mart_demand_features` will also emit rows for the 24 hours after the last arrived hour (trips null) so serving uses the same dbt feature logic; training must filter `trips is not null`.
 - DuckDB: one writer process OR many readers, never both — close Python connections before `dbt build`. DuckDB 2.0 relations have no `fetchone()`; use `fetchall()`.
 - dbt-core is pinned `>=1.11.16,<1.12`: 1.12's `dbt-core-experimental-parser` sdist hangs on install here.
 - Progress dashboard: `.dashboard/index.html` (git-ignored). Plan ledger: `.superpowers/sdd/` (git-ignored).

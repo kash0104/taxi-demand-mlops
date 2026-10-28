@@ -6,7 +6,8 @@ holidays as (
     select holiday_date from {{ ref('us_federal_holidays') }}
 ),
 
--- Every feature looks back at least 24 hours, so it is known a full day before the hour being forecast.
+-- Day-ahead rule: every feature uses only hours that started at least 24 hours before the hour being
+-- forecast, so a forecast made at midnight can cover the whole coming day.
 features as (
     select
         demand.zone_hour_sk,

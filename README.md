@@ -30,6 +30,8 @@ uv sync
 uv run pytest
 uv run python -m taxi_mlops.ingest 2023-01 2024-01     # ~650 MB of NYC taxi data
 uv run python -m taxi_mlops.explore
+uv run python -m taxi_mlops.ingest 2025-01 --dest data/peek   # look-ahead file, only for the congestion check
+uv run python -m taxi_mlops.explore --congestion
 cd dbt && uv run dbt build                           # features → data/warehouse.duckdb
 ```
 

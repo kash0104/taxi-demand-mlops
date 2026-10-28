@@ -28,7 +28,7 @@ Our table, `mart_demand_features`:
 
 Turning raw data into features is the biggest, least glamorous part of most ML projects, and it's pure data engineering: joins, window functions, data quality, tests. That's why we use **dbt**, the tool you already know.
 
-In large companies this layer is often called a **feature store**: one place that computes features once and serves the *same* values to training and to the live API. If training and serving compute a feature differently, the model behaves differently in production than in testing. That failure is called **training/serving skew**. Our `mart_demand_features` table plays the feature-store role: Chapter 3 trains from it, and Chapter 5's API serves from it.
+In large companies this layer is often called a **feature store**: one place that computes features once and serves the *same* values to training and to the live API. If training and serving compute a feature differently, the model behaves differently in production than in testing. That failure is called **training/serving skew**. Our `mart_demand_features` model plays the feature-store role: Chapter 3 trains from it, and in Chapter 5 the same model also produces the rows for the hours being forecast, so the API uses identical feature logic.
 
 ### The layers
 
@@ -83,11 +83,15 @@ zone 5, 14:00 → 1 trip              zone 5, 10:00 → 0
 
 ### Lags and the day-ahead rule (avoiding leakage)
 
-We're forecasting **a day ahead**, so every feature must be knowable **at least 24 hours before** the hour being forecast. That's why there's no `lag_1h`, even though "how busy was the last hour?" would be a fantastic predictor.
+We're forecasting **a day ahead**, so every feature uses only hours that **started at least 24 hours before** the hour being forecast. In practice: a forecast made at midnight, once the previous day is complete, can cover every hour of the coming day.
+
+Be precise about it, because this is a classic interview question. `lag_24h` for 18:00 today is the 18:00–18:59 hour *yesterday*, which **started** 24 hours earlier but only **finished** 23 hours earlier. So the honest statement is "started at least 24 hours before", not "known 24 hours before". Midnight forecasts work because every hour of yesterday is complete by then.
+
+That's why there's no `lag_1h`, even though "how busy was the last hour?" would be a fantastic predictor.
 
 If we included it, the model would score brilliantly in testing and then be unusable, because when you forecast tomorrow at 18:00 you don't yet know tomorrow at 17:00. That's **data leakage** (Chapter 1) in its most common form: a feature from the future.
 
-`rolling_mean_7d` follows the same rule. It averages the 168 hours that **end 24 hours before** the target hour, not the 168 hours right before it.
+`rolling_mean_7d` follows the same rule. It averages the 168 hours from 191 to 24 hours before the target hour (counting by start time), not the 168 hours right before it.
 
 ### The baseline is already here
 
@@ -134,7 +138,9 @@ Declares two sources, `tlc.yellow_trips` and `tlc.taxi_zones`, each with an `ext
 2. `md5(cast(source as varchar)) as trip_sk`: TLC has no trip ID, so we make a **surrogate key** by hashing the whole raw record.
 3. Renames (`PULocationID` → `pickup_zone_id`) and casts. That's all. No filtering here.
 
-It's materialised as a **table**, not a view. Hashing and de-duplicating 41M rows takes about 20 seconds; as a view, that work would repeat for every model and test that reads it.
+It's materialised as a **table**, not a view. Hashing and de-duplicating 41M rows takes about 25 seconds; as a view, that work would repeat for every model and test that reads it.
+
+`stg_tlc__taxi_zones` is a table too, for a different reason: as a view it would keep the relative path `../data/raw/taxi_zone_lookup.csv` and only work when queried from inside `dbt/`.
 
 ### `models/prod/fct_zone_hour_demand.sql`
 
@@ -156,7 +162,7 @@ Hours are generated **per arrived month**. If a month's file is missing, its hou
 One `window zone_history as (partition by pickup_zone_id order by pickup_hour_at)`, reused by every lag. Named windows keep the feature definitions short and consistent.
 
 - `lag(trips, 24) over zone_history`: correct *because* the spine guarantees one row per hour.
-- `avg(trips) over (zone_history rows between 191 preceding and 24 preceding)`: the 168 hours ending 24 hours ago. The `case when row_number() > 191` makes it null until a full week of history exists, so it's never a misleading partial average.
+- `avg(trips) over (zone_history rows between 191 preceding and 24 preceding)`: the 168 hours from 191 to 24 hours before the target hour. The `case when row_number() > 191` makes it null until a full week of history exists, so it's never a misleading partial average.
 - `is_holiday`: a left join to the `us_federal_holidays` **seed**, a small CSV checked into the repo and loaded by `dbt seed`.
 
 ### YAML docs and tests
@@ -273,13 +279,13 @@ Lags are computed by row position. Without zero rows, "24 rows back" isn't "24 h
 <details>
 <summary>3. Why is there no <code>lag_1h</code> feature, even though it would predict well?</summary>
 
-We forecast a day ahead, so a feature must be known 24+ hours before the target hour. Using the previous hour is data leakage: great test scores, unusable in production.
+We forecast a day ahead, so a feature may only use hours that started 24+ hours before the target hour (a midnight forecast covers the whole next day). The previous hour isn't known yet when tomorrow's forecast is made; using it is data leakage: great test scores, unusable in production.
 </details>
 
 <details>
 <summary>4. What is training/serving skew, and how does this design avoid it?</summary>
 
-The model sees features computed one way in training and another way in production. Here both training (Ch3) and the API (Ch5) read the same <code>mart_demand_features</code> table, built by one dbt model.
+The model sees features computed one way in training and another way in production. Here training (Ch3) and serving (Ch5) both get their features from the same dbt model, <code>mart_demand_features</code>, so there's only one definition of each feature.
 </details>
 
 <details>

@@ -57,7 +57,7 @@ The story the finished project should tell: *"a data engineer who can run the fu
 
 - **Target:** number of yellow-taxi pickups per **taxi zone** per **hour**.
 - **Framing — day-ahead forecast** **[Claude's call]**: every feature uses only hours that started at least 24 hours before the target hour, so a forecast made at midnight covers the whole coming day (e.g. lag-24h, lag-168h/same hour last week, rolling 7-day mean ending 24h earlier, hour of day, day of week, holiday flag, zone ID). Business story: *"how many cabs should each zone expect tomorrow, hour by hour?"*
-- **Model:** LightGBM regressor with a Poisson objective (suits count data). **[Claude's call]**
+- **Model:** gradient-boosted trees with a Poisson objective (suits count data) — scikit-learn `HistGradientBoostingRegressor(loss="poisson")`. **[Claude's call]** (Originally LightGBM; changed in Chapter 3 — see §12 #12.)
 - **Baseline:** seasonal naive — "same zone, same hour, one week ago." Every model must beat it. Teaches "is the model actually good?" **[Claude's call]**
 - **Metrics:** primary **WAPE** (Weighted Absolute Percentage Error = sum of absolute errors ÷ sum of actuals — comparable across months with different volumes). Also log MAE and RMSE. **[Claude's call]**
 
@@ -188,7 +188,7 @@ From Kashyap's standards:
 | Permanent repo location / GitHub name | **Resolved:** `~/Projects/taxi-demand-mlops` (moved 2026-10-27, before Chapter 3). |
 | Congestion-pricing effect turns out flat? | **Resolved — not flat.** Jan 2024→Jan 2025: +17% total, Yellow Zone +16%, Boro Zone +73%, Airports flat, vs −3% total in the normal year before. The shift is real but *upward* — opposite to the naive guess. Plan unchanged. |
 
-## 12. Decisions made while building Chapters 0–2
+## 12. Decisions made while building Chapters 0–3
 
 Calls Claude made on Kashyap's behalf during implementation, each with what it costs if wrong. Review and overrule any of them.
 
@@ -205,6 +205,8 @@ Calls Claude made on Kashyap's behalf during implementation, each with what it c
 | 9 | Downloads verified before rename (Content-Length + Parquet `PAR1` markers), 60 s timeout, clean CLI errors | Python doesn't raise when a server closes early, so a truncated file was being kept forever; stalls would hang Airflow | None |
 | 10 | **Serving horizon:** Chapter 5 extends `mart_demand_features` with rows for the 24 hours after the last arrived hour (`trips` null). Chapter 3 trains on `trips is not null` | Serving then uses the same dbt feature logic as training (no training/serving skew); spec §10 left API features to the builder | Redesign of one model in Ch5 |
 | 11 | Project `CLAUDE.md` added | Armakuni standard; lets future sessions pick up the conventions | None |
+| 12 | **Model: scikit-learn `HistGradientBoostingRegressor` instead of LightGBM** (Chapter 3) | LightGBM and XGBoost both need `libomp` (`brew install libomp`, plus `libgomp` in Docker); sklearn is the same algorithm family with no system dependency. `pickup_zone_id` is numeric because sklearn's categorical support caps at 255 categories | `brew install libomp` + swap one class |
+| 13 | MLflow **tracking server** from Chapter 3 (port 5050), not local files | Artifact URIs become `mlflow-artifacts:/…`, so Docker (Ch6) doesn't break old runs; mirrors SageMaker Managed MLflow | One extra terminal while learning |
 
 **Deferred (minor, not fixed):**
 

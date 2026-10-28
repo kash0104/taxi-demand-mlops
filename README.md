@@ -2,7 +2,7 @@
 
 A closed-loop MLOps system that forecasts NYC yellow-taxi demand — trips per pickup zone per hour, one day ahead — and keeps itself healthy. Each month new data arrives, the system checks whether the live model is still accurate, looks for drift, retrains when needed, and promotes a new model only if it beats the current one.
 
-Everything is open source and runs on a laptop: **dbt + DuckDB** for features, **MLflow** for experiment tracking and the model registry, **FastAPI** for serving, **Airflow** for orchestration, **Evidently** for drift detection.
+Everything is open source and runs on a laptop: **dbt + DuckDB** for features, **MLflow** for experiment tracking and the model registry, **scikit-learn** gradient boosting for the model, **FastAPI** for serving, **Airflow** for orchestration, **Evidently** for drift detection.
 
 > Built as a hands-on learning project. Each chapter below explains the concept, walks through the code, and has exercises to run.
 
@@ -13,7 +13,7 @@ Everything is open source and runs on a laptop: **dbt + DuckDB** for features, *
 | 0 | [Project setup](docs/chapters/00-project-setup.md) | uv | ✅ |
 | 1 | [Get the data, explore it](docs/chapters/01-get-the-data.md) | DuckDB | ✅ |
 | 2 | [Build features](docs/chapters/02-build-features.md) | dbt | ✅ |
-| 3 | Train & track experiments | MLflow | — |
+| 3 | [Train & track experiments](docs/chapters/03-train-and-track.md) | MLflow | ✅ |
 | 4 | Version & promote models | MLflow Registry | — |
 | 5 | Serve predictions | FastAPI | — |
 | 6 | Schedule the monthly cycle | Airflow + Docker Compose | — |
@@ -34,5 +34,20 @@ uv run python -m taxi_mlops.ingest 2025-01 --dest data/peek   # look-ahead file,
 uv run python -m taxi_mlops.explore --congestion
 cd dbt && uv run dbt build                           # features → data/warehouse.duckdb
 ```
+
+Train (MLflow tracking server in one terminal, training in another):
+
+```bash
+uv run mlflow server --backend-store-uri sqlite:///mlflow/mlflow.db --artifacts-destination mlflow/artifacts --host 127.0.0.1 --port 5050
+uv run python -m taxi_mlops.train --model baseline   # same hour last week
+uv run python -m taxi_mlops.train                    # gradient-boosted trees → compare at http://127.0.0.1:5050
+```
+
+| Holdout Jan 2024 | WAPE |
+|---|---|
+| Baseline (same hour last week) | 0.277 |
+| Gradient-boosted trees (Poisson) | **0.217** (22% less error) |
+
+![JFK, 8–14 January 2024: actual vs model vs baseline](docs/images/ch3-holdout-jfk.png)
 
 More steps arrive with each chapter.

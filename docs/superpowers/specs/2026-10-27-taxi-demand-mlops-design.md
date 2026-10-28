@@ -188,7 +188,7 @@ From Kashyap's standards:
 | Permanent repo location / GitHub name | **Resolved:** `~/Projects/taxi-demand-mlops` (moved 2026-10-27, before Chapter 3). |
 | Congestion-pricing effect turns out flat? | **Resolved — not flat.** Jan 2024→Jan 2025: +17% total, Yellow Zone +16%, Boro Zone +73%, Airports flat, vs −3% total in the normal year before. The shift is real but *upward* — opposite to the naive guess. Plan unchanged. |
 
-## 12. Decisions made while building Chapters 0–3
+## 12. Decisions made while building Chapters 0–4
 
 Calls Claude made on Kashyap's behalf during implementation, each with what it costs if wrong. Review and overrule any of them.
 
@@ -207,6 +207,9 @@ Calls Claude made on Kashyap's behalf during implementation, each with what it c
 | 11 | Project `CLAUDE.md` added | Armakuni standard; lets future sessions pick up the conventions | None |
 | 12 | **Model: scikit-learn `HistGradientBoostingRegressor` instead of LightGBM** (Chapter 3) | LightGBM and XGBoost both need `libomp` (`brew install libomp`, plus `libgomp` in Docker); sklearn is the same algorithm family with no system dependency. `pickup_zone_id` is numeric because sklearn's categorical support caps at 255 categories | `brew install libomp` + swap one class |
 | 13 | MLflow **tracking server** from Chapter 3 (port 5050), not local files | Artifact URIs become `mlflow-artifacts:/…`, so Docker (Ch6) doesn't break old runs; mirrors SageMaker Managed MLflow | One extra terminal while learning |
+| 14 | **Promote the evaluated model as-is** (no refit that includes the holdout month) (Chapter 4) | The champion is exactly the model that was tested; day-ahead lags already use the latest data | The champion's training data lags one month behind |
+| 15 | **Rule adds two checks before the spec's:** committed code (`git_dirty=false`) and a fairness check (the champion must not have trained on the exam month) | Unreproducible models can't be audited; comparing on a month one model trained on is leakage | Stricter than spec §6 |
+| 16 | **Audit trail = version tags (each version's evaluation verdict, never overwritten) + `taxi-demand-promotions` experiment (one run per decision)** | First implementation let rollbacks overwrite verdicts; caught on real runs and fixed test-first | One extra experiment |
 
 **Deferred (minor, not fixed):**
 
@@ -216,6 +219,8 @@ Calls Claude made on Kashyap's behalf during implementation, each with what it c
 - D. (Ch3) Run names omit `min_samples_leaf`, so `--min-samples-leaf` variants share the default run's name.
 - E. (Ch3) A baseline run prints "0% less error than the baseline" (it compares with itself).
 
-**Carry into the Chapter 4 plan:** return the logged model URI from `train.main`; filter promotion candidates on `params.model = 'hgb'` (baseline runs have no model); a `score(model, month)` helper so the champion can be re-scored on the challenger's holdout month; consider requiring `git_dirty = false` to promote.
+**Carry into the Chapter 5 plan:** the API loads `models:/taxi-demand@champion` (never a version number); extend `mart_demand_features` with forecast rows for the 24 hours after the last arrived hour (decision #10); the champion's input signature is int64/bool/double (`load_features` casts).
+
+**Carried into Chapter 4 (done):** return the logged model URI from `train.main`; filter promotion candidates on `params.model = 'hgb'` (baseline runs have no model); a `score(model, month)` helper so the champion can be re-scored on the challenger's holdout month; consider requiring `git_dirty = false` to promote.
 
 **Carry into the Chapter 6 plan:** always call `train.main([...])` with an explicit argument list (argv=None would read the Airflow worker's own arguments); consider raising exceptions from a core function and keeping `parser.exit` only in the CLI wrapper. Also:  pass the replay month to dbt as a variable and test that it arrived; make the data folder configurable by environment variable (for Docker); consider an incremental trips model if builds get slow (about 3× data by 2025-12).

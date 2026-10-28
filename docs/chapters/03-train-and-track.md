@@ -4,6 +4,160 @@
 
 ---
 
+## 0. Start here: the whole chapter in plain English
+
+### In one sentence
+
+We **taught the computer to predict taxi demand**, checked whether its predictions are actually good, and **kept a record of every attempt**.
+
+### Where this chapter fits
+
+```
+Chapter 1: downloaded 41 million taxi trips             (the raw facts)
+Chapter 2: turned them into one row per zone per hour,  (the clues)
+           e.g. "JFK, Tuesday 6pm: 367 trips;
+                 same time yesterday: 299; last week: 373"
+Chapter 3: used those clues to LEARN to predict trips   (the model)  ← this chapter
+```
+
+### The idea: a student and an exam
+
+| Step | Plain English | In this project |
+|---|---|---|
+| 1. Split the data | Study material vs exam paper. Never let the student see the exam while studying. | Study = all of 2023. Exam = January 2024. |
+| 2. Set a bar to beat | Before hiring a forecaster, check they beat the lazy answer "it'll be like last week". | The **baseline** copies last week's number. |
+| 3. Train | The student studies 2023 and learns patterns: busier at 6pm, quieter at 4am, similar to yesterday… | The **model** studies 2,253,647 zone-hours in about 9 seconds. |
+| 4. Mark the exam | Compare each forecast with what really happened. | Score = **WAPE**: how wrong we were, as a % of all demand. |
+
+We *had* January's real numbers, but we **hid them from the model** during training. That's why January is called the **holdout**: data held back as an answer key, so the test is fair.
+
+**Each January hour is predicted one day ahead,** using real data up to the day before. To predict JFK on 20 January at 6pm, the model used the trips at JFK at 6pm on 19 January (`lag_24h`) and on 13 January (`lag_168h`). So it's like replaying January day by day: *"it's the night of the 19th; predict tomorrow."* This is called a **backtest**.
+
+### What does a model's "training" look like?
+
+The model learns a **tree of questions** from the data, like this one:
+
+```
+Was it busy this time yesterday?  (more than 200 trips)
+ ├─ yes → Is it evening?  (after 5pm)
+ │         ├─ yes → guess 340
+ │         └─ no  → guess 260
+ └─ no  → guess 15
+```
+
+One tree is crude. **Gradient boosting** builds 300 small trees in a row, each one fixing the mistakes of the ones before:
+
+| Tree | What it adds | Running guess (actual = 367). The numbers are illustrative |
+|---|---|---|
+| 1 | a rough first guess | 300 |
+| 2 | "rows like this were guessed too low": add 30 | 330 |
+| 3 | another small correction | 345 |
+| … | … | … |
+| 300 | a tiny final correction | ≈ 363 |
+
+### Three different kinds of input (don't mix them up)
+
+| Input | Question it answers | Our example | How to change it |
+|---|---|---|---|
+| **Data window** | *Which months* does it study, and which is the exam? | study Jan–Dec 2023, exam Jan 2024 | `--holdout-month` |
+| **Features** | *Which clues* does it look at? | the 8 columns in `config.py` | `--drop-feature` |
+| **Hyperparameters** | *How* does it learn? | 300 trees, learning rate 0.1, 63 leaves | `--max-iter`, `--learning-rate`, `--max-leaf-nodes` |
+
+The **forecast horizon** ("one day ahead") isn't a setting. It comes from the features: every clue looks back at least 24 hours. To forecast a week ahead, you'd change the features in dbt, not a training parameter.
+
+### What I ran, and what happened inside
+
+The command, run from `~/Projects/taxi-demand-mlops`:
+```bash
+uv run python -m taxi_mlops.train
+```
+
+| # | What happens | Code | Real result |
+|---|---|---|---|
+| 1 | Is the MLflow server running? | [train.py:133](../../src/taxi_mlops/train.py#L133) | yes |
+| 2 | Pick the exam month and the study months | [train.py:136-140](../../src/taxi_mlops/train.py#L136-L140) | exam = Jan 2024, study = Jan–Dec 2023 |
+| 3 | Fetch the rows from the warehouse | [train.py:141-142](../../src/taxi_mlops/train.py#L141-L142) | 2,253,647 study rows, 195,672 exam rows |
+| 4 | Open a new page in the MLflow notebook (a **run**) | [train.py:154](../../src/taxi_mlops/train.py#L154) | |
+| 5 | Train: build the 300 trees | [train.py:91](../../src/taxi_mlops/train.py#L91) | 9 seconds |
+| 6 | Sit the exam: predict every January zone-hour | [train.py:184](../../src/taxi_mlops/train.py#L184) | 195,672 predictions |
+| 7 | Mark it, and record the scores | [train.py:197-198](../../src/taxi_mlops/train.py#L197-L198) | WAPE 0.217 (baseline 0.277) |
+
+### How the features get to the model: five hops
+
+1. **Defined once:** [config.py:23](../../src/taxi_mlops/config.py#L23). `FEATURES = [...]` holds the 8 column names; `TARGET = "trips"`.
+2. **Optionally one is removed:** [train.py:131](../../src/taxi_mlops/train.py#L131). `features = [f for f in FEATURES if f not in args.drop_feature]`.
+3. **Fetched from the warehouse:** [features.py:51-57](../../src/taxi_mlops/features.py#L51-L57). `select <those columns> from prod.mart_demand_features`.
+4. **Handed to the model:**
+   - Training: `model.fit(train[features], train[TARGET])`, i.e. the clue columns and the answer.
+   - Exam: `model.predict(holdout[features])`.
+5. **Written into MLflow:** [train.py:161](../../src/taxi_mlops/train.py#L161). `"features": ",".join(features)` is the `features` parameter you see in the UI. You don't type anything into MLflow; the code reports to it.
+
+### What the score means: a tiny example
+
+Imagine the exam had only 3 zone-hours:
+
+| Zone-hour | Actual | Guessed | Miss |
+|---|---|---|---|
+| JFK, 6pm | 360 | 350 | 10 |
+| Midtown, 9am | 100 | 120 | 20 |
+| Staten Island, 3am | 0 | 1 | 1 |
+| **Total** | **460** | | **31** |
+
+- **WAPE** = total miss ÷ total actual = 31 ÷ 460 = **0.067**: "we're off by 6.7% of all demand".
+- **MAE** = average miss = 31 ÷ 3 = **10.3 trips**.
+- **RMSE** = √((10² + 20² + 1²) ÷ 3) = **12.9**. It's bigger than MAE because squaring makes the 20-trip miss count extra. When RMSE is much bigger than MAE, a few big misses are hiding among small ones.
+
+### Baseline vs our model: same exam, two students
+
+| | How it answers each question |
+|---|---|
+| **Baseline**, the lazy student | "Whatever happened at this exact hour last week." No learning at all. |
+| **Our model**, the trained student | It studied 2023 and uses all 8 clues. |
+
+Three real JFK questions from the exam:
+
+| JFK, January 2024 | Real answer | Baseline's guess | Model's guess |
+|---|---|---|---|
+| 10 Jan, 12:00 | 137 | 166 (off by 29) | 168 (off by 31) |
+| 10 Jan, 18:00 | 221 | 300 (off by 79) | **277 (off by 44)** |
+| 12 Jan, 18:00 | 308 | **302 (off by 6)** | 298 (off by 10) |
+
+The model doesn't win every question. What counts is the total over all 195,672:
+
+| | Baseline | Our model |
+|---|---|---|
+| Total real trips in January | 2,952,588 | 2,952,588 |
+| Total of all misses | 817,258 | **640,587** |
+| **WAPE** = misses ÷ real trips | **0.277** | **0.217** |
+
+The model missed by 176,671 fewer trips: **22% less error**. Without the baseline, "0.217" would mean nothing on its own. A score only means something compared with the simplest alternative.
+
+### Questions people usually ask
+
+**Q: Did each run use different features?**
+No. Most runs used the same 8. Only the "without …" runs dropped one (`--drop-feature`). The others changed a *setting* (e.g. `--max-leaf-nodes 15`), or re-ran the same setup.
+
+**Q: Why are there several runs with exactly the same name?**
+They're the same settings re-run after code changes. All scored 0.217, which shows reproducibility: same data and settings give the same result. Only their `git_commit` tag differs.
+
+**Q: Does the model compare its predictions with reality?**
+No. The model only predicts. Our code (`metrics.py`) compares the predictions with the real January numbers and calculates the score.
+
+**Q: Is it predicting next month or next year?**
+Neither. It predicts **each zone, each hour, one day ahead**. January is just the month we grade it on.
+
+**Q: Which model is it?**
+scikit-learn's `HistGradientBoostingRegressor`:
+- **Gradient Boosting:** many small trees, each fixing the last one's mistakes.
+- **Regressor:** it predicts a number.
+- **Hist:** it groups values into at most 255 buckets, for speed.
+
+It's the same family as LightGBM and XGBoost.
+
+The sections below go deeper into each idea.
+
+---
+
 ## 1. Concept
 
 ### Model, training, inference

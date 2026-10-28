@@ -14,7 +14,7 @@ Everything is open source and runs on a laptop: **dbt + DuckDB** for features, *
 | 1 | [Get the data, explore it](docs/chapters/01-get-the-data.md) | DuckDB | ✅ |
 | 2 | [Build features](docs/chapters/02-build-features.md) | dbt | ✅ |
 | 3 | [Train & track experiments](docs/chapters/03-train-and-track.md) | MLflow | ✅ |
-| 4 | Version & promote models | MLflow Registry | — |
+| 4 | [Version & promote models](docs/chapters/04-version-and-promote.md) | MLflow Registry | ✅ |
 | 5 | Serve predictions | FastAPI | — |
 | 6 | Schedule the monthly cycle | Airflow + Docker Compose | — |
 | 7 | Detect drift | Evidently | — |
@@ -47,7 +47,11 @@ Train (from the project folder: MLflow tracking server in one terminal, training
 uv run mlflow server --backend-store-uri sqlite:///mlflow/mlflow.db --artifacts-destination mlflow/artifacts --host 127.0.0.1 --port 5050
 uv run python -m taxi_mlops.train --model baseline   # same hour last week
 uv run python -m taxi_mlops.train                    # gradient-boosted trees → compare at http://127.0.0.1:5050
+uv run python -m taxi_mlops.promote                  # register it; becomes @champion only if it wins
+uv run python -m taxi_mlops.promote --rollback-to 1  # make an earlier version champion again
 ```
+
+Promotion rule (in order): code committed → fair comparison → beats the baseline → beats the current champion on the same month. Every decision is written on the model version and appended to the `taxi-demand-promotions` log.
 
 | Holdout Jan 2024 | WAPE |
 |---|---|

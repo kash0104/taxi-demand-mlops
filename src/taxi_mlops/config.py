@@ -17,6 +17,7 @@ REPLAY_START, REPLAY_END = "2024-01", "2025-12"
 MLFLOW_DIR = PROJECT_ROOT / "mlflow"
 MLFLOW_TRACKING_URI = os.environ.get("MLFLOW_TRACKING_URI", "http://127.0.0.1:5050")
 EXPERIMENT_NAME = "taxi-demand"
+MODEL_NAME = "taxi-demand"  # name in the Model Registry
 
 FEATURES = [
     "pickup_zone_id",

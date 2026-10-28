@@ -183,7 +183,7 @@ def main(argv: list[str] | None = None) -> str:
             mlflow.log_metric("train_seconds", round(time.perf_counter() - started, 1))
             predictions = model.predict(holdout[features])
             mlflow.log_text(feature_importance(model, holdout, features).to_csv(index=False), "feature_importance.csv")
-            mlflow.sklearn.log_model(
+            model_info = mlflow.sklearn.log_model(
                 model,
                 name="model",
                 signature=infer_signature(holdout[features].head(100), predictions[:100]),
@@ -192,6 +192,7 @@ def main(argv: list[str] | None = None) -> str:
                 # model ourselves, so its tree type is safe to trust.
                 skops_trusted_types=["sklearn.ensemble._hist_gradient_boosting.predictor.TreePredictor"],
             )
+            mlflow.set_tag("model_uri", model_info.model_uri)  # tells promote.py exactly which model this run made
 
         metrics = evaluate(holdout[TARGET], predictions)
         mlflow.log_metrics({f"holdout_{name}": value for name, value in metrics.items()})

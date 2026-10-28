@@ -132,3 +132,12 @@ def test_empty_warehouse_exits_with_dbt_hint(tmp_path, tracking_uri, capsys):
         train.main(["--warehouse", str(empty), "--tracking-uri", tracking_uri])
 
     assert "dbt build" in capsys.readouterr().err
+
+
+def test_hgb_run_is_tagged_with_its_model_uri(synthetic_warehouse, tracking_uri):
+    hgb = run_training(synthetic_warehouse, tracking_uri)
+    baseline = run_training(synthetic_warehouse, tracking_uri, "--model", "baseline")
+
+    client = MlflowClient(tracking_uri)
+    assert client.get_run(hgb).data.tags["model_uri"].startswith("models:/")
+    assert "model_uri" not in client.get_run(baseline).data.tags

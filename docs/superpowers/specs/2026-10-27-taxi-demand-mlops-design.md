@@ -187,3 +187,29 @@ From Kashyap's standards:
 | Deploy to AWS too? | No — local only; Chapter 9 is a theory mapping to AWS. |
 | Permanent repo location / GitHub name | **Resolved:** `~/Projects/taxi-demand-mlops` (moved 2026-10-27, before Chapter 3). |
 | Congestion-pricing effect turns out flat? | **Resolved — not flat.** Jan 2024→Jan 2025: +17% total, Yellow Zone +16%, Boro Zone +73%, Airports flat, vs −3% total in the normal year before. The shift is real but *upward* — opposite to the naive guess. Plan unchanged. |
+
+## 12. Decisions made while building Chapters 0–2
+
+Calls Claude made on Kashyap's behalf during implementation, each with what it costs if wrong. Review and overrule any of them.
+
+| # | Decision | Why | Cost if wrong |
+|---|---|---|---|
+| 1 | dbt-core pinned `>=1.11.16,<1.12` | 1.12 needs `dbt-core-experimental-parser`, whose source build hangs on install here | Miss 1.12 features we don't use; revisit when a wheel ships |
+| 2 | Armakuni naming: `stg_tlc__yellow_trips`, `stg_tlc__taxi_zones`, `fct_zone_hour_demand`, `mart_demand_features`; surrogate keys `*_sk`; `pickup_hour_at`. Folders stay `raw/clean/prod` | Kashyap's team standard, applied before anything consumed the names | Renames |
+| 3 | `source_month` is text `YYYY-MM`, not a date | Matches `month` in prod and `file_month` in exploration; Armakuni reserves `_date` for dates | One cast |
+| 4 | `stg_tlc__yellow_trips` and `stg_tlc__taxi_zones` are tables, not views | Trips: hashing 41M rows once per build instead of per test. Zones: a view keeps a relative CSV path and fails outside `dbt/` | ~1 GB disk |
+| 5 | `cbd_congestion_fee` not carried into the clean layer | Absent from every pre-2025 file, so selecting it breaks the build; nothing uses it | Re-add when 2025 files arrive, if needed |
+| 6 | De-duplicate over the full raw record; `trip_sk` = MD5 of the full record | Distinct on a subset of columns could merge genuinely different trips | See deferred item A |
+| 7 | Extra tests beyond the plan: FK `relationships`, `accepted_values`, rolling-mean check (JFK only), spine check per month (also catches a missing zone), real schema-union test | Armakuni test standard; the rolling-mean window is the easiest place for an off-by-one | None |
+| 8 | `hourly_profile` ignores stray-dated trips | Each stray trip formed a one-trip hour and biased averages | None |
+| 9 | Downloads verified before rename (Content-Length + Parquet `PAR1` markers), 60 s timeout, clean CLI errors | Python doesn't raise when a server closes early, so a truncated file was being kept forever; stalls would hang Airflow | None |
+| 10 | **Serving horizon:** Chapter 5 extends `mart_demand_features` with rows for the 24 hours after the last arrived hour (`trips` null). Chapter 3 trains on `trips is not null` | Serving then uses the same dbt feature logic as training (no training/serving skew); spec §10 left API features to the builder | Redesign of one model in Ch5 |
+| 11 | Project `CLAUDE.md` added | Armakuni standard; lets future sessions pick up the conventions | None |
+
+**Deferred (minor, not fixed):**
+
+- A. `trip_sk` changes if the files' combined schema or relative path changes (e.g. when 2025 files arrive, or inside Docker). Nothing reads it yet. Fix: hash a fixed list of named, cast columns plus `source_month`.
+- B. A missing month is reported only indirectly (as 44,184 lag mismatches). Fix: a "no gaps in arrived months" test that names the missing month.
+- C. The `us_federal_holidays` seed has no YAML docs.
+
+**Carry into the Chapter 6 plan:** pass the replay month to dbt as a variable and test that it arrived; make the data folder configurable by environment variable (for Docker); consider an incremental trips model if builds get slow (about 3× data by 2025-12).

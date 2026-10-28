@@ -27,3 +27,12 @@ module-name = "taxi_mlops"
 dev = [
     "pytest>=9.1.1",
 ]
+
+[tool.pytest.ini_options]
+filterwarnings = [
+    # Deprecation noise from inside MLflow's own use of pandas and SQLAlchemy — not our code.
+    "ignore::DeprecationWarning:mlflow.*",
+    "ignore::FutureWarning:mlflow.*",
+    # Our integer features never have missing values at serving time; Chapter 3's guide explains the hint.
+    "ignore:Hint. Inferred schema contains integer:UserWarning",
+]

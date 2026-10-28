@@ -18,6 +18,7 @@ MLFLOW_DIR = PROJECT_ROOT / "mlflow"
 MLFLOW_TRACKING_URI = os.environ.get("MLFLOW_TRACKING_URI", "http://127.0.0.1:5050")
 EXPERIMENT_NAME = "taxi-demand"
 MODEL_NAME = "taxi-demand"  # name in the Model Registry
+PROMOTION_EXPERIMENT = "taxi-demand-promotions"  # append-only log of every promotion decision
 
 FEATURES = [
     "pickup_zone_id",

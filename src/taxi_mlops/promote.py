@@ -9,7 +9,14 @@ from mlflow.entities import Run
 from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 
-from taxi_mlops.config import EXPERIMENT_NAME, MLFLOW_TRACKING_URI, MODEL_NAME, TARGET, WAREHOUSE_PATH
+from taxi_mlops.config import (
+    EXPERIMENT_NAME,
+    MLFLOW_TRACKING_URI,
+    MODEL_NAME,
+    PROMOTION_EXPERIMENT,
+    TARGET,
+    WAREHOUSE_PATH,
+)
 from taxi_mlops.features import load_features
 from taxi_mlops.metrics import wape
 from taxi_mlops.train import SERVER_COMMAND, server_is_up
@@ -94,6 +101,24 @@ def record(client: MlflowClient, version: str, tags: dict[str, str]) -> None:
         client.set_model_version_tag(MODEL_NAME, version, key, value)
 
 
+def log_decision(action: str, version: str, champion_before: str | None, champion_after: str | None, reason: str,
+                 month: str = "", metrics: dict[str, float] | None = None) -> None:
+    """One run per decision in its own experiment. Version tags only show each version's latest state;
+    this log is the full, never-overwritten history of who was champion when, and why."""
+    mlflow.set_experiment(PROMOTION_EXPERIMENT)
+    with mlflow.start_run(run_name=f"{action}: version {version}"):
+        mlflow.log_params({
+            "action": action,
+            "version": version,
+            "champion_before": champion_before or "none",
+            "champion_after": champion_after or "none",
+            "exam_month": month or "-",
+        })
+        mlflow.set_tag("reason", reason)
+        if metrics:
+            mlflow.log_metrics(metrics)
+
+
 def rollback(client: MlflowClient, version: str, parser: argparse.ArgumentParser) -> Decision:
     try:
         client.get_model_version(MODEL_NAME, version)
@@ -102,7 +127,10 @@ def rollback(client: MlflowClient, version: str, parser: argparse.ArgumentParser
     previous = current_champion(client)
     client.set_registered_model_alias(MODEL_NAME, "champion", version)
     reason = f"manually made champion, replacing version {previous.version}" if previous else "manually made champion"
-    record(client, version, {"decision": "manual rollback", "reason": reason})
+    # Separate keys, so the version keeps the verdict from when it was evaluated.
+    client.set_model_version_tag(MODEL_NAME, version, "manual_reason", reason)
+    client.set_model_version_tag(MODEL_NAME, version, "manual_at", datetime.now(timezone.utc).isoformat(timespec="seconds"))
+    log_decision("manual rollback", version, str(previous.version) if previous else None, version, reason)
     print(f"Champion is now version {version} ({reason}) -> models:/{MODEL_NAME}@champion")
     return Decision(True, reason)
 
@@ -168,6 +196,12 @@ def main(argv: list[str] | None = None) -> Decision:
     record(client, version.version, tags)
     if decision.promote:
         client.set_registered_model_alias(MODEL_NAME, "champion", version.version)
+    champion_before = str(champion.version) if champion else None
+    metrics = {"challenger_wape": challenger_wape, "baseline_wape": baseline_wape}
+    if champion:
+        metrics["champion_wape"] = champion_wape
+    log_decision(tags["decision"], str(version.version), champion_before,
+                 str(version.version) if decision.promote else champion_before, decision.reason, month, metrics)
 
     champion_text = f"version {champion.version} scored {champion_wape:.3f}" if champion else "none yet"
     print(f"  exam month {month}: challenger {challenger_wape:.3f} | champion {champion_text} | baseline {baseline_wape:.3f}")

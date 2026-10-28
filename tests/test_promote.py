@@ -4,7 +4,7 @@ from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 
 from taxi_mlops import promote, train
-from taxi_mlops.config import FEATURES, MODEL_NAME
+from taxi_mlops.config import FEATURES, MODEL_NAME, PROMOTION_EXPERIMENT
 from taxi_mlops.features import load_features
 from taxi_mlops.promote import Decision, decide
 
@@ -206,7 +206,29 @@ def test_rollback_moves_champion_and_records_it(env):
     promote_run(env, "--rollback-to", "1")
 
     assert champion_version(env) == "1"
-    assert version_tags(env, "1")["decision"] == "manual rollback"
+    assert "version 2" in version_tags(env, "1")["manual_reason"]
+
+
+def test_rollback_keeps_each_versions_original_verdict(env):
+    promote_run(env, "--run-id", train_run(env, "--max-iter", "100"))
+    promote_run(env, "--run-id", train_run(env))
+    promote_run(env, "--rollback-to", "2")
+
+    assert version_tags(env, "1")["decision"] == "promoted"
+    assert version_tags(env, "2")["decision"] == "rejected"
+
+
+def test_every_decision_is_kept_in_the_promotion_log(env):
+    promote_run(env, "--run-id", train_run(env, "--max-iter", "100"))
+    promote_run(env, "--run-id", train_run(env))
+    promote_run(env, "--rollback-to", "2")
+
+    client = MlflowClient(env["uri"])
+    log = client.search_runs([client.get_experiment_by_name(PROMOTION_EXPERIMENT).experiment_id],
+                             order_by=["attributes.start_time ASC"])
+    assert [r.data.params["action"] for r in log] == ["promoted", "rejected", "manual rollback"]
+    assert [r.data.params["champion_after"] for r in log] == ["1", "1", "2"]
+    assert all(r.data.tags["reason"] for r in log)
 
 
 def test_rollback_to_missing_version_is_refused(env, capsys):

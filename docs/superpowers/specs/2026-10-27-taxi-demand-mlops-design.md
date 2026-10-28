@@ -83,7 +83,7 @@ The story the finished project should tell: *"a data engineer who can run the fu
           ▼
   ┌──────────────────────┐
   │ DuckDB + dbt         │  raw → clean → prod
-  │ prod: zone_hour_demand, demand_features
+  │ prod: fct_zone_hour_demand, mart_demand_features
   └──────────┬───────────┘
              │
    ┌─────────┴───────────────────────────────┐
@@ -143,7 +143,7 @@ No extra dashboard tool. Champion WAPE per month is logged to MLflow as a metric
 |---|---|---|---|
 | 0 | Project setup | uv | `uv run` works; repo layout explained |
 | 1 | Get the data, explore it | DuckDB | Download 2023 + first replay month; explore demand patterns with SQL; congestion-pricing check (Jan 2025 vs Jan 2024) |
-| 2 | Build features | dbt | `dbt build` produces `zone_hour_demand` and `demand_features`, tests pass |
+| 2 | Build features | dbt | `dbt build` produces `fct_zone_hour_demand` and `mart_demand_features`, tests pass |
 | 3 | Train & track experiments | MLflow | Baseline + LightGBM runs visible in MLflow UI with params, metrics, artifacts |
 | 4 | Version & promote models | MLflow Registry | Registered model with `@champion` alias; promotion script with rules |
 | 5 | Serve predictions | FastAPI | `curl` returns a forecast for a zone + hour; `/model-info` shows version |

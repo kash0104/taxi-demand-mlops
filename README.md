@@ -12,7 +12,7 @@ Everything is open source and runs on a laptop: **dbt + DuckDB** for features, *
 |---|---|---|---|
 | 0 | [Project setup](docs/chapters/00-project-setup.md) | uv | ✅ |
 | 1 | [Get the data, explore it](docs/chapters/01-get-the-data.md) | DuckDB | ✅ |
-| 2 | Build features | dbt | — |
+| 2 | [Build features](docs/chapters/02-build-features.md) | dbt | ✅ |
 | 3 | Train & track experiments | MLflow | — |
 | 4 | Version & promote models | MLflow Registry | — |
 | 5 | Serve predictions | FastAPI | — |
@@ -30,6 +30,7 @@ uv sync
 uv run pytest
 uv run python -m taxi_mlops.ingest 2023-01 2024-01     # ~650 MB of NYC taxi data
 uv run python -m taxi_mlops.explore
+cd dbt && uv run dbt build                           # features → data/warehouse.duckdb
 ```
 
 More steps arrive with each chapter.

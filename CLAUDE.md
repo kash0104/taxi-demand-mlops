@@ -1,0 +1,29 @@
+# Taxi Demand MLOps
+
+Hands-on MLOps learning + portfolio project: forecast NYC yellow-taxi pickups per zone per hour (day-ahead), with a closed loop (dbt → MLflow → FastAPI → Airflow → Evidently). Spec: `docs/superpowers/specs/2026-10-27-taxi-demand-mlops-design.md`.
+
+## How Kashyap works on this
+
+- Claude writes all code; Kashyap learns it. Every chapter ships a guide in `docs/chapters/NN-*.md`: Concept → Code walkthrough → Hands-on (incl. "break it on purpose" experiments) → Check yourself.
+- Chapters are delivered one at a time; the next starts when Kashyap says so.
+- Every number and experiment claimed in a guide must be verified by actually running it.
+
+## Commands
+
+```bash
+uv sync                                      # Python 3.12 env from uv.lock
+uv run pytest                                # Python tests
+uv run python -m taxi_mlops.ingest START [END] [--dest DIR]
+uv run python -m taxi_mlops.explore [--congestion]
+cd dbt && uv run dbt build                   # always run dbt from dbt/ (paths are ../data/...)
+```
+
+## Conventions
+
+- `data/raw/` = months that have "arrived" in the replay; dbt reads every file there. `data/peek/` is for human look-ahead only — the pipeline must never read it (leakage).
+- dbt layers `raw → clean → prod` (schemas of the same names). Armakuni naming: `stg_<source>__<table>`, `fct_`, `mart_`, surrogate keys `*_sk`, timestamps `*_at`, booleans `is_*`.
+- Every model and column documented in YAML; `unique` + `not_null` on keys; FK `relationships`; singular tests in `dbt/tests/` return failing rows. Source freshness is replaced by `assert_every_arrived_month_has_demand` (historical replay).
+- Every feature must be known ≥ 24h before the target hour (day-ahead rule).
+- DuckDB: one writer process OR many readers, never both — close Python connections before `dbt build`. DuckDB 2.0 relations have no `fetchone()`; use `fetchall()`.
+- dbt-core is pinned `>=1.11.16,<1.12`: 1.12's `dbt-core-experimental-parser` sdist hangs on install here.
+- Progress dashboard: `.dashboard/index.html` (git-ignored). Plan ledger: `.superpowers/sdd/` (git-ignored).

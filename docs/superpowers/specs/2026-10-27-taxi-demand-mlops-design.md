@@ -213,6 +213,8 @@ Calls Claude made on Kashyap's behalf during implementation, each with what it c
 - A. `trip_sk` changes if the files' combined schema or relative path changes (e.g. when 2025 files arrive, or inside Docker). Nothing reads it yet. Fix: hash a fixed list of named, cast columns plus `source_month`.
 - B. A missing month is reported only indirectly (as 44,184 lag mismatches). Fix: a "no gaps in arrived months" test that names the missing month.
 - C. The `us_federal_holidays` seed has no YAML docs.
+- D. (Ch3) Run names omit `min_samples_leaf`, so `--min-samples-leaf` variants share the default run's name.
+- E. (Ch3) A baseline run prints "0% less error than the baseline" (it compares with itself).
 
 **Carry into the Chapter 4 plan:** return the logged model URI from `train.main`; filter promotion candidates on `params.model = 'hgb'` (baseline runs have no model); a `score(model, month)` helper so the champion can be re-scored on the challenger's holdout month; consider requiring `git_dirty = false` to promote.
 

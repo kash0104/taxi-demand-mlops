@@ -1,0 +1,25 @@
+name: taxi_demand
+version: "1.0.0"
+profile: taxi_demand
+
+model-paths: ["models"]
+seed-paths: ["seeds"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+
+models:
+  taxi_demand:
+    clean:
+      +schema: clean
+      +materialized: view
+    prod:
+      +schema: prod
+      +materialized: table
+
+seeds:
+  taxi_demand:
+    +schema: raw
+    us_federal_holidays:
+      +column_types:
+        holiday_date: date
+        holiday_name: varchar

@@ -1,0 +1,21 @@
+version: 2
+
+sources:
+  - name: tlc
+    description: >
+      NYC Taxi & Limousine Commission (TLC) trip record files, read in place from data/raw/ by DuckDB.
+      The folder holds only months that have "arrived" in the replay, so it is the pipeline's view of the world.
+    tables:
+      - name: yellow_trips
+        description: >
+          Every yellow-taxi trip, one Parquet file per month (yellow_tripdata_YYYY-MM.parquet).
+          Column names vary across years (e.g. 2025 adds cbd_congestion_fee and renames airport_fee), so files
+          are combined by column name.
+        config:
+          meta:
+            external_location: "read_parquet('../data/raw/yellow_tripdata_*.parquet', union_by_name = true, filename = true)"
+      - name: taxi_zones
+        description: TLC taxi zone lookup (taxi_zone_lookup.csv) — zone ID to borough, zone name and service zone.
+        config:
+          meta:
+            external_location: "read_csv('../data/raw/taxi_zone_lookup.csv', header = true)"

@@ -1,0 +1,50 @@
+version: 2
+
+models:
+  - name: stg_tlc__yellow_trips
+    description: >
+      One row per yellow-taxi trip as published by TLC, renamed and cast. Exact duplicate records are removed.
+      No filtering — stray-dated trips are still here and are handled in the prod layer.
+    columns:
+      - name: trip_sk
+        description: Surrogate key — MD5 hash of the full raw record, including its source file name. TLC has no trip ID.
+        data_tests: [unique, not_null]
+      - name: source_month
+        description: Month of the TLC file the trip came from (YYYY-MM). Source of truth for "which month has arrived".
+        data_tests: [not_null]
+      - name: pickup_at
+        description: Meter start time, local NYC time (TLC tpep_pickup_datetime).
+        data_tests: [not_null]
+      - name: dropoff_at
+        description: Meter stop time, local NYC time (TLC tpep_dropoff_datetime).
+      - name: pickup_zone_id
+        description: Pickup taxi zone (TLC PULocationID).
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_tlc__taxi_zones')
+                field: zone_id
+      - name: dropoff_zone_id
+        description: Drop-off taxi zone (TLC DOLocationID).
+      - name: passenger_count
+        description: Driver-entered passenger count (TLC passenger_count). About 3.5% null.
+      - name: trip_distance_miles
+        description: Trip distance in miles from the taximeter (TLC trip_distance).
+      - name: fare_amount
+        description: Time-and-distance fare in USD (TLC fare_amount).
+      - name: total_amount
+        description: Total charged to the passenger in USD, excluding cash tips (TLC total_amount).
+
+  - name: stg_tlc__taxi_zones
+    description: The 265 TLC taxi zones (263 real zones plus 264 Unknown and 265 Outside of NYC).
+    columns:
+      - name: zone_id
+        description: Taxi zone ID (TLC LocationID).
+        data_tests: [unique, not_null]
+      - name: borough
+        description: NYC borough (TLC Borough).
+      - name: zone_name
+        description: Zone name (TLC Zone).
+      - name: service_zone
+        description: TLC service area — Yellow Zone, Boro Zone, Airports or EWR (TLC service_zone).

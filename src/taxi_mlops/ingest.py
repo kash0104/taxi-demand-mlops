@@ -1,11 +1,13 @@
 import argparse
 import shutil
 from pathlib import Path
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from taxi_mlops.config import RAW_DIR, TRIP_URL_TEMPLATE, ZONES_URL
 from taxi_mlops.months import month_range
+
+TIMEOUT_SECONDS = 60
 
 
 def trip_url(month: str) -> str:
@@ -16,23 +18,52 @@ def download(url: str, dest: Path) -> Path:
     if dest.exists():
         return dest
     dest.parent.mkdir(parents=True, exist_ok=True)
-    # Write to a side file and rename at the end, so an interrupted download
-    # never leaves a half-written Parquet file for dbt to choke on.
+    # Write to a side file and rename only once it's verified complete, so a failed
+    # download never leaves a broken file that later runs would skip as "already present".
     part = dest.with_name(dest.name + ".part")
     try:
-        with urlopen(Request(url, headers={"User-Agent": "taxi-demand-mlops"})) as response, part.open("wb") as f:
+        request = Request(url, headers={"User-Agent": "taxi-demand-mlops"})
+        with urlopen(request, timeout=TIMEOUT_SECONDS) as response, part.open("wb") as f:
             shutil.copyfileobj(response, f)
+            expected_size = response.headers.get("Content-Length")
+        _check_complete(url, part, expected_size, is_parquet=dest.suffix == ".parquet")
     except HTTPError as e:
         part.unlink(missing_ok=True)
         raise RuntimeError(
             f"Could not download {url}: HTTP {e.code}. "
             "NYC TLC publishes each month about 2 months late, so check that the month exists."
         ) from e
+    except URLError as e:
+        part.unlink(missing_ok=True)
+        raise RuntimeError(f"Could not reach {url}: {e.reason}. Check your internet connection.") from e
+    except TimeoutError as e:
+        part.unlink(missing_ok=True)
+        raise RuntimeError(f"Timed out downloading {url}. Run the command again to retry.") from e
     except BaseException:
         part.unlink(missing_ok=True)
         raise
     part.rename(dest)
     return dest
+
+
+def _check_complete(url: str, part: Path, expected_size: str | None, is_parquet: bool) -> None:
+    # A server that closes the connection early doesn't raise an error in Python,
+    # so compare against the size it promised.
+    size = part.stat().st_size
+    if expected_size is not None and size != int(expected_size):
+        raise RuntimeError(
+            f"Download of {url} was cut short: got {size:,} of {int(expected_size):,} bytes. "
+            "Run the command again to retry."
+        )
+    # Every Parquet file starts and ends with the bytes PAR1. Anything else is
+    # probably an HTML page, e.g. a Wi-Fi login screen.
+    if is_parquet:
+        with part.open("rb") as f:
+            head = f.read(4)
+            f.seek(max(size - 4, 0))
+            tail = f.read(4)
+        if size < 8 or head != b"PAR1" or tail != b"PAR1":
+            raise RuntimeError(f"{url} returned something that is not a Parquet file. Check you're online and retry.")
 
 
 def download_month(month: str, dest_dir: Path = RAW_DIR) -> Path:

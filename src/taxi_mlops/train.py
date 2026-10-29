@@ -2,6 +2,7 @@ import argparse
 import hashlib
 import subprocess
 import time
+from importlib.metadata import version as installed_version
 from pathlib import Path
 from urllib.request import urlopen
 
@@ -34,6 +35,10 @@ SERVER_COMMAND = (
     f"--artifacts-destination {MLFLOW_DIR}/artifacts --host 127.0.0.1 --port 5050"
 )
 SHOWCASE_ZONE = 132  # JFK — busiest zone, so its chart is easy to read
+
+# The libraries a saved model needs to load and predict, stated rather than guessed. Guessing starts a
+# separate Python process (slow) or copies the whole uv.lock (every project library, dbt included).
+MODEL_REQUIREMENTS = [f"{name}=={installed_version(name)}" for name in ("scikit-learn", "skops", "numpy", "pandas")]
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -188,6 +193,7 @@ def main(argv: list[str] | None = None) -> str:
                 name="model",
                 signature=infer_signature(holdout[features].head(100), predictions[:100]),
                 input_example=holdout[features].head(5),
+                pip_requirements=MODEL_REQUIREMENTS,
                 # Saved with skops, not pickle: loading only allows types listed here. We built this
                 # model ourselves, so its tree type is safe to trust.
                 skops_trusted_types=["sklearn.ensemble._hist_gradient_boosting.predictor.TreePredictor"],

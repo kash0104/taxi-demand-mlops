@@ -141,3 +141,26 @@ def test_hgb_run_is_tagged_with_its_model_uri(synthetic_warehouse, tracking_uri)
     client = MlflowClient(tracking_uri)
     assert client.get_run(hgb).data.tags["model_uri"].startswith("models:/")
     assert "model_uri" not in client.get_run(baseline).data.tags
+
+
+def test_model_records_only_the_libraries_it_needs(synthetic_warehouse, tracking_uri):
+    run_id = run_training(synthetic_warehouse, tracking_uri)
+
+    mlflow.set_tracking_uri(tracking_uri)
+    model_uri = MlflowClient(tracking_uri).get_run(run_id).data.tags["model_uri"]
+    requirements = mlflow.pyfunc.get_model_dependencies(model_uri)
+    names = {line.split("==")[0].lower() for line in open(requirements).read().split() if "==" in line}
+    assert {"scikit-learn", "skops", "numpy", "pandas"} <= names
+    assert not names & {"dbt-core", "duckdb", "matplotlib"}
+
+
+def test_saving_a_model_never_has_to_guess_its_libraries(synthetic_warehouse, tracking_uri, monkeypatch):
+    # Guessing means starting a separate Python process (slow, and in Docker it would bundle every
+    # project library). The model should state its libraries explicitly instead.
+    guesses = []
+    original = mlflow.models.infer_pip_requirements
+    monkeypatch.setattr(mlflow.models, "infer_pip_requirements", lambda *a, **k: guesses.append(1) or original(*a, **k))
+
+    run_training(synthetic_warehouse, tracking_uri)
+
+    assert guesses == []

@@ -95,10 +95,14 @@ def current_champion(client: MlflowClient) -> ModelVersion | None:
         return None
 
 
-def record(client: MlflowClient, version: str, tags: dict[str, str]) -> None:
+def record(client: MlflowClient, version: ModelVersion, tags: dict[str, str]) -> None:
+    """The first verdict on a version is permanent. If the same version is evaluated again later
+    (say, against a newer champion), that result goes under latest_* keys instead of rewriting it."""
     tags = {**tags, "decided_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    if "decision" in version.tags:
+        tags = {f"latest_{key}": value for key, value in tags.items()}
     for key, value in tags.items():
-        client.set_model_version_tag(MODEL_NAME, version, key, value)
+        client.set_model_version_tag(MODEL_NAME, version.version, key, value)
 
 
 def log_decision(action: str, version: str, champion_before: str | None, champion_after: str | None, reason: str,
@@ -180,7 +184,10 @@ def main(argv: list[str] | None = None) -> Decision:
         return decision
 
     # Both models sit the same exam: the champion is re-scored on the challenger's holdout month.
-    champion_wape = score(f"models:/{MODEL_NAME}/{champion.version}", month, args.warehouse, args.tracking_uri) if champion else None
+    try:
+        champion_wape = score(f"models:/{MODEL_NAME}/{champion.version}", month, args.warehouse, args.tracking_uri) if champion else None
+    except (ValueError, FileNotFoundError, RuntimeError) as e:
+        parser.exit(1, f"error: couldn't re-test champion version {champion.version} on {month}: {e}\nNothing was promoted.\n")
     decision = decide(
         challenger_wape=challenger_wape,
         baseline_wape=baseline_wape,
@@ -193,7 +200,7 @@ def main(argv: list[str] | None = None) -> Decision:
     tags = {"decision": "promoted" if decision.promote else "rejected", "reason": decision.reason, "compared_on_month": month}
     if champion:
         tags |= {"compared_with_version": str(champion.version), "champion_wape_on_month": f"{champion_wape:.4f}"}
-    record(client, version.version, tags)
+    record(client, version, tags)
     if decision.promote:
         client.set_registered_model_alias(MODEL_NAME, "champion", version.version)
     champion_before = str(champion.version) if champion else None

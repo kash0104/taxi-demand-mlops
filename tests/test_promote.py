@@ -248,3 +248,28 @@ def test_champion_loads_by_alias(env):
     model = mlflow.pyfunc.load_model(f"models:/{MODEL_NAME}@champion")
     holdout = load_features(["2024-01"], promote.Path(env["warehouse"]))
     assert len(model.predict(holdout[FEATURES])) == len(holdout)
+
+
+def test_reevaluating_a_version_keeps_its_first_verdict(env):
+    first = train_run(env)
+    promote_run(env, "--run-id", first)
+    promote_run(env, "--run-id", train_run(env, "--max-iter", "100"))
+
+    promote_run(env, "--run-id", first)
+
+    tags = version_tags(env, "1")
+    assert tags["decision"] == "promoted"
+    assert tags["latest_decision"] == "rejected"
+    assert "version 2" in tags["latest_reason"]
+
+
+def test_failed_champion_retest_is_clear_and_promotes_nothing(env, capsys):
+    promote_run(env, "--run-id", train_run(env))
+    better = train_run(env, "--max-iter", "100")
+
+    with pytest.raises(SystemExit):
+        promote.main(["--warehouse", "/nonexistent/warehouse.duckdb", "--tracking-uri", env["uri"], "--run-id", better])
+
+    err = capsys.readouterr().err
+    assert "version 1" in err and "Nothing was promoted" in err
+    assert champion_version(env) == "1"

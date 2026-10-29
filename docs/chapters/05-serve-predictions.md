@@ -33,7 +33,7 @@ Until now, only *we* could get a forecast, by writing Python. A dispatcher's das
 
 ### What "tomorrow" means here
 
-Our data runs to **31 January 2024, 23:00**. So the API forecasts the **next 24 hours, 1 February 2024 from 00:00 to 23:00**, for all 263 zones. That's the day-ahead forecast this project has been building towards since Chapter 2. In Chapter 6 new months will arrive, and "tomorrow" will move forward with them.
+Our data runs to **31 January 2024, 23:00**. So the API forecasts the **next 24 hours, 1 February 2024 from 00:00 to 23:00**, for all 263 zones. That's the day-ahead forecast this project has been building towards since Chapter 2. In Chapter 6 new months will arrive, and "tomorrow" will move forward with them: dbt rebuilds tomorrow's clues, and the API picks them up on its next reload.
 
 ### Three design decisions, explained
 
@@ -43,7 +43,7 @@ To forecast 1 February at 18:00, the model needs that hour's clues: yesterday's 
 > Why it matters: if the API calculated its clues in its own code, any small difference from dbt's version (an off-by-one hour, a different average) would make the model behave differently in production than in testing. This is called **training/serving skew**, and it's one of the most common ways ML systems quietly go wrong. One definition of each clue, used in both places, rules it out.
 
 **2. The API reads a file, not the database.**
-dbt writes tomorrow's rows to a small file, `data/forecast_features.parquet` (6,312 rows: 263 zones × 24 hours). The API reads that file and **never opens the warehouse**. Remember Chapter 2's rule: DuckDB allows *one writer or many readers, never both*. If the API held the warehouse open, every `dbt build` would fail with a lock error. I tested it: a full `dbt build` (47/47 passed) ran while the API was serving.
+dbt writes tomorrow's rows to a small file, `data/forecast_features.parquet`. *Parquet* is the compact table-in-a-file format from Chapter 1 (6,312 rows: 263 zones × 24 hours). The API reads that file and **never opens the warehouse**. Remember Chapter 2's rule: DuckDB allows *one writer or many readers, never both*. If the API held the warehouse open, every `dbt build` would fail with a lock error. I tested it: a full `dbt build` (47/47 passed) ran while the API was serving.
 
 **3. The API asks for the champion by badge, not by number.**
 It asks MLflow "which version holds `@champion`?" and loads that version. Promote a better model, or roll back, then call `POST /reload`, and the API switches with no code change and no restart.
@@ -58,7 +58,7 @@ It asks MLflow "which version holds `@champion`?" and loads that version. Promot
 ```bash
 cd dbt && uv run dbt build && cd ..
 ```
-dbt now builds two extra things, and passes 47 checks (it was 40):
+dbt now builds two extra things, and passes 48 checks (it was 40):
 - **forecast rows** inside `mart_demand_features`: 6,312 of them, with `is_forecast = true`
 - the **serving file** `data/forecast_features.parquet` (model `mart_forecast_features`)
 
@@ -67,6 +67,8 @@ A new check, `assert_forecast_rows_cover_the_next_day`, makes sure that:
 - all of them fall within the 24 hours after the last real hour
 - none of them already has an answer
 - every clue is filled in
+
+Another new check, `assert_holiday_list_covers_the_data`, fails if any year in the data has no holidays listed. Without it, 1 January 2026 (New Year's Day) would be treated as an ordinary Thursday once Chapter 6 reaches the end of 2025.
 
 ### Step 2: start the API (this terminal stays busy while it runs)
 ```bash
@@ -84,6 +86,8 @@ INFO:     Uvicorn running on http://127.0.0.1:8000 (Press CTRL+C to quit)
 4. Only then did it start answering requests.
 
 ### Step 3: ask it things, from a second terminal
+
+`curl` is a command-line tool that sends a web request and prints the answer, like a browser without the window.
 
 **Is it alive?**
 ```bash
@@ -148,13 +152,13 @@ The real results:
 | After `POST /reload` | v1 | **255.9** |
 | Rolled forward to v3, reloaded again | v3 | 275.6 |
 
-The API never stopped. Note that **promotion and reload are two separate steps**: the registry changes first, and the API picks it up when told. In Chapter 6, Airflow will run *train → promote → reload* every month.
+The API never stopped. Note that **promotion and reload are two separate steps**: the registry changes first, and the API picks it up when told. In Chapter 6, Airflow will run *dbt build → train → promote → reload* every month. The reload happens **every time**, even if the champion didn't change, because the API keeps tomorrow's clues in memory and needs to pick up the new ones.
 
 ### Step 6: rebuild the data while the API is running
 ```bash
 cd dbt && uv run dbt build
 ```
-Result: `Done. PASS=47`, and the API stayed up throughout. No lock error, because the API only reads its own file.
+Result: `Done. PASS=47` at the time (48 now, after the holiday check was added), and the API stayed up throughout. No lock error, because the API only reads its own file.
 
 ### Step 7: the automatic documentation page
 
@@ -167,9 +171,12 @@ Open **http://127.0.0.1:8000/docs** in a browser. FastAPI generates this page fr
 ```
  STARTUP  (uv run uvicorn taxi_mlops.api:app --port 8000)
    lifespan() ─► load()
-                  ├─ load_champion():  MLflow "who is @champion?" → v3 → load models:/taxi-demand/3
+                  ├─ load_champion():  is MLflow reachable? (no → "start it" message)
+                  │                    "who is @champion?" → v3 → load models:/taxi-demand/3
                   ├─ load_forecast_features():  read data/forecast_features.parquet (6,312 rows)
-                  └─ state = {model, version, columns, features, loaded_at}   (swapped in all at once)
+                  ├─ check they fit:  every model column is in the file + one test forecast
+                  └─ state["current"] = Served(model, version, columns, features, loaded_at)
+                     (one frozen bundle: each request reads it once, so it never mixes old and new)
 
  REQUEST  GET /forecast?zone_id=132&hour=2024-02-01T18:00
    forecast()
@@ -181,9 +188,10 @@ Open **http://127.0.0.1:8000/docs** in a browser. FastAPI generates this page fr
      └─ return {zone, name, borough, hour, forecast_trips: 275.6, model_version: "3"}
 
  RELOAD   POST /reload
-   reload() ─► load() again
-     ├─ success → new state (e.g. v1), return /model-info
-     └─ failure (no champion, file missing) → 503 "still serving version 3", old state kept
+   reload() ─► (one reload at a time) ─► load() again
+     ├─ success → new bundle (e.g. v1), return /model-info
+     └─ any failure (MLflow down, no champion, file missing/corrupt/wrong columns)
+                → 503 "still serving version 3", old bundle kept
 ```
 
 ## 4. Where every piece of code is
@@ -194,14 +202,14 @@ Open **http://127.0.0.1:8000/docs** in a browser. FastAPI generates this page fr
 | The serving file | [mart_forecast_features.sql](../../dbt/models/prod/mart_forecast_features.sql) | `materialized='external'`: dbt writes the forecast rows to `data/forecast_features.parquet` |
 | The new dbt check | [assert_forecast_rows_cover_the_next_day.sql](../../dbt/tests/assert_forecast_rows_cover_the_next_day.sql) | 263 × 24 rows, the right hours, no answers yet, all clues present |
 | Where the API looks for the file | [config.py:10](../../src/taxi_mlops/config.py#L10) | `SERVING_FEATURES_PATH` |
-| Load the champion | [api.py:53](../../src/taxi_mlops/api.py#L53) `load_champion()` | asks MLflow for `@champion`, then loads that exact version |
-| Load the file | [api.py:67](../../src/taxi_mlops/api.py#L67) `load_forecast_features()` | missing file → "Build them: cd dbt && uv run dbt build" |
-| Build the app | [api.py:73](../../src/taxi_mlops/api.py#L73) `create_app()` | creates the endpoints; loading happens at startup (`lifespan`, line 89) |
-| Swap state safely | [api.py:76-86](../../src/taxi_mlops/api.py#L76-L86) `load()` | loads everything first, then replaces it in one go |
-| Predict | [api.py:105](../../src/taxi_mlops/api.py#L105) `predict()` | `model.predict(rows[the model's input columns])`, rounded to 1 decimal |
-| The endpoints | [api.py:126-185](../../src/taxi_mlops/api.py#L126) | `/health`, `/model-info`, `/forecast`, `/forecast/{zone_id}`, `/reload` |
-| Answer shapes | [api.py:15-50](../../src/taxi_mlops/api.py#L15-L50) | `Forecast`, `DayForecast`, `ModelInfo`… These also drive the `/docs` page. |
-| Tests | `tests/test_api.py` | 13 tests: every endpoint, the API's forecast equals the model's own answer, reload, failed reload, startup errors |
+| Load the champion | [api.py:68](../../src/taxi_mlops/api.py#L68) `load_champion()` | checks MLflow is reachable, asks for `@champion`, then loads that exact version |
+| Load the file | [api.py:85](../../src/taxi_mlops/api.py#L85) `load_forecast_features()` | missing file → "Build them: cd dbt && uv run dbt build" |
+| Build the app | [api.py:91](../../src/taxi_mlops/api.py#L91) `create_app()` | creates the endpoints; loading happens at startup (`lifespan`, line 106) |
+| Swap state safely | [api.py:95-103](../../src/taxi_mlops/api.py#L95-L103) `load()`, `Served` (line 57) | loads both, checks they fit, then replaces the whole bundle in one step |
+| Predict | [api.py:122](../../src/taxi_mlops/api.py#L122) `predict()` | `model.predict(rows[the model's input columns])`, rounded to 1 decimal |
+| The endpoints | [api.py:143-205](../../src/taxi_mlops/api.py#L143) | `/health`, `/model-info`, `/forecast`, `/forecast/{zone_id}`, `/reload` |
+| Answer shapes | [api.py:18-53](../../src/taxi_mlops/api.py#L18-L53) | `Forecast`, `DayForecast`, `ModelInfo`… These also drive the `/docs` page. |
+| Tests | `tests/test_api.py` | 16 tests: every endpoint, the API's forecast equals the model's own answer, reload, failed reload, startup errors |
 
 ---
 
@@ -224,10 +232,10 @@ They're standard web answer codes.
 - **503** means "temporarily unavailable": a reload failed, so we're still serving the old model.
 
 **Q: Why does the API need `/reload`? Why doesn't it notice promotions by itself?**
-Explicit is safer. You decide when the switch happens, and you can check `/model-info` before and after. Checking MLflow on every request would slow every forecast down and make the API depend on MLflow being up all the time. In Chapter 6, Airflow calls `/reload` right after a promotion.
+Explicit is safer. You decide when the switch happens, and you can check `/model-info` before and after. Checking MLflow on every request would slow every forecast down and make the API depend on MLflow being up all the time. Reload after **every** `dbt build` and every promotion: the API keeps both the model and tomorrow's clues in memory, so it sees neither change until it reloads. In Chapter 6, Airflow does this as the last step of every month.
 
 **Q: What if a reload goes wrong?**
-The API keeps serving the model it had and answers **503** "Reload failed; still serving version 3". It loads the new model and file *first*, and only swaps them in once both have loaded.
+The API keeps serving the model it had and answers **503** "Reload failed; still serving version 3". It loads the new model and file *first*, checks that they fit together (every column the model needs is in the file, and one test forecast works), and only then swaps them in. Some example failures: MLflow not running, a corrupt or missing file, a file missing a column. If MLflow isn't running at all, the message says so and tells you how to start it.
 
 **Q: Why are the forecasts decimals, like 275.6? You can't have 0.6 of a taxi.**
 The model predicts the *expected* number: on average, about 276 pickups in that hour. In practice it will be some whole number near that. Rounding to one decimal keeps the information without pretending to more precision than we have.
@@ -297,13 +305,13 @@ DuckDB allows one writer or many readers, never both. If the API held the wareho
 <details>
 <summary>4. You promote a new champion. What else must happen before the API uses it?</summary>
 
-<code>POST /reload</code>. Promotion changes the registry; the API only re-reads it when told (in Chapter 6, Airflow will do this automatically).
+<code>POST /reload</code>. Promotion changes the registry; the API only re-reads it when told. The same goes for a <code>dbt build</code>: tomorrow's clues are kept in memory until a reload. In Chapter 6, Airflow reloads at the end of every month.
 </details>
 
 <details>
 <summary>5. What happens if <code>/reload</code> fails?</summary>
 
-The API answers 503 and keeps serving the model it already had. It loads the new model and file first, and swaps them in only if both loaded.
+The API answers 503 and keeps serving the model it already had. It loads the new model and file first, checks they fit together with a test forecast, and swaps them in only if everything worked.
 </details>
 
 <details>

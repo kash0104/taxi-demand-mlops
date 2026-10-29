@@ -56,7 +56,7 @@ Serve forecasts (dbt writes tomorrow's features to `data/forecast_features.parqu
 ```bash
 uv run uvicorn taxi_mlops.api:app --port 8000
 curl "http://127.0.0.1:8000/forecast?zone_id=132&hour=2024-02-01T18:00"   # → JFK Airport, 275.6 trips, model v3
-curl -X POST http://127.0.0.1:8000/reload                                # pick up a newly promoted champion
+curl -X POST http://127.0.0.1:8000/reload                                # after every dbt build and promotion
 ```
 
 Interactive docs: http://127.0.0.1:8000/docs

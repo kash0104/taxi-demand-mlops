@@ -43,8 +43,9 @@ models:
 
   - name: mart_demand_features
     description: >
-      The feature table the model trains on (and, from Chapter 5, the source of serving features).
-      One row per fct_zone_hour_demand row. Every feature uses only hours that started at least 24 hours
+      The feature table the model trains on and the API serves from. One row per fct_zone_hour_demand
+      row (actuals), plus forecast rows: the 24 hours after the last actual hour for every zone, with
+      trips null and is_forecast true, built by the same window so serving features match training. Every feature uses only hours that started at least 24 hours
       before pickup_hour_at, so a forecast made at midnight can cover the whole coming day
       (the "day-ahead rule" — prevents data leakage).
     columns:
@@ -57,6 +58,8 @@ models:
               arguments:
                 to: ref('fct_zone_hour_demand')
                 field: zone_hour_sk
+              config:
+                where: "not is_forecast"
       - name: pickup_zone_id
         description: Taxi zone being forecast (1–263). Used as a numeric feature (Chapter 3 explains why not categorical).
         data_tests: [not_null]
@@ -99,5 +102,46 @@ models:
           Mean hourly trips in the same zone over the 168 hours starting 191 to 24 hours before pickup_hour_at.
           Null until a full week of such history exists.
       - name: trips
-        description: The target — actual trips in this zone and hour (copied from fct_zone_hour_demand).
+        description: The target — actual trips in this zone and hour (copied from fct_zone_hour_demand). Null on forecast rows.
+        data_tests:
+          - not_null:
+              config:
+                where: "not is_forecast"
+      - name: is_forecast
+        description: True for the 24 future hours waiting to be forecast (trips unknown); false for actuals.
         data_tests: [not_null]
+
+  - name: mart_forecast_features
+    description: >
+      The serving file: only the forecast rows of mart_demand_features (the next 24 hours, every zone),
+      with zone name and borough, written to data/forecast_features.parquet. The API reads this
+      file and never opens the warehouse, so dbt can rebuild while the API runs. Integer features are
+      64-bit to match the model's input signature.
+    columns:
+      - name: zone_hour_sk
+        description: Surrogate key "{zone_id}|{YYYY-MM-DD HH}".
+        data_tests: [unique, not_null]
+      - name: pickup_zone_id
+        description: Taxi zone being forecast (1–263).
+        data_tests: [not_null]
+      - name: zone_name
+        description: Zone name, for people reading the API's answers (not a model feature).
+      - name: borough
+        description: Borough, for people reading the API's answers (not a model feature).
+      - name: pickup_hour_at
+        description: The future hour being forecast.
+        data_tests: [not_null]
+      - name: hour_of_day
+        description: Clock hour 0–23.
+      - name: day_of_week
+        description: 0 = Sunday … 6 = Saturday.
+      - name: is_weekend
+        description: True on Saturday and Sunday.
+      - name: is_holiday
+        description: True on US federal holidays.
+      - name: lag_24h
+        description: Trips in the same zone 24 hours earlier.
+      - name: lag_168h
+        description: Trips in the same zone 168 hours earlier.
+      - name: rolling_mean_7d
+        description: Mean hourly trips over the 168 hours starting 191 to 24 hours before.

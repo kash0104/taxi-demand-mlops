@@ -90,3 +90,9 @@ def test_warehouse_locked_by_another_process_is_explained(synthetic_warehouse):
     finally:
         holder.kill()
         holder.wait()
+
+
+def test_forecast_rows_are_never_training_rows(synthetic_warehouse):
+    # The mart's last 24 hours per zone are future hours waiting to be forecast (trips is null).
+    assert "2024-02" not in available_months(synthetic_warehouse)
+    assert len(load_features(["2024-02"], synthetic_warehouse)) == 0

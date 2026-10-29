@@ -1,4 +1,6 @@
+import threading
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -10,6 +12,7 @@ from mlflow.tracking import MlflowClient
 from pydantic import BaseModel
 
 from taxi_mlops.config import MLFLOW_TRACKING_URI, MODEL_NAME, SERVING_FEATURES_PATH
+from taxi_mlops.train import SERVER_COMMAND, server_is_up
 
 
 class Window(BaseModel):
@@ -50,13 +53,28 @@ class DayForecast(BaseModel):
     hours: list[HourForecast]
 
 
+@dataclass(frozen=True)
+class Served:
+    """Everything one answer needs, loaded together. Requests read it once, so a reload can never
+    give them a new model with old features or the wrong version label."""
+
+    model: object
+    version: object
+    columns: list[str]
+    features: pd.DataFrame
+    loaded_at: datetime
+
+
 def load_champion(tracking_uri: str):
+    # Check first: otherwise MLflow retries a dead server for minutes, then says "no champion".
+    if tracking_uri.startswith("http") and not server_is_up(tracking_uri):
+        raise RuntimeError(f"MLflow at {tracking_uri} isn't reachable. Start it in another terminal: {SERVER_COMMAND}")
     client = MlflowClient(tracking_uri)
     try:
         version = client.get_model_version_by_alias(MODEL_NAME, "champion")
     except MlflowException as e:
         raise RuntimeError(
-            f"There is no @champion for {MODEL_NAME} yet. Train and promote a model first: "
+            f"There is no @champion for {MODEL_NAME} yet ({e.message}). Train and promote a model first: "
             "uv run python -m taxi_mlops.train, then uv run python -m taxi_mlops.promote"
         ) from e
     mlflow.set_tracking_uri(tracking_uri)
@@ -71,19 +89,18 @@ def load_forecast_features(path: Path) -> pd.DataFrame:
 
 
 def create_app(tracking_uri: str = MLFLOW_TRACKING_URI, features_path: Path = SERVING_FEATURES_PATH) -> FastAPI:
-    state: dict = {}
+    state: dict[str, Served] = {}
+    reload_lock = threading.Lock()  # two reloads at once could finish in the wrong order
 
     def load() -> None:
         model, version = load_champion(tracking_uri)
         features = load_forecast_features(features_path)
-        # Swap everything at once, so a request never sees a new model with old features or vice versa.
-        state.update(
-            model=model,
-            version=version,
-            columns=model.metadata.get_input_schema().input_names(),
-            features=features,
-            loaded_at=datetime.now(timezone.utc),
-        )
+        columns = model.metadata.get_input_schema().input_names()
+        missing = [column for column in columns if column not in features.columns]
+        if missing:
+            raise RuntimeError(f"The forecast file is missing columns version {version.version} needs: {missing}")
+        model.predict(features[columns].head(1))  # prove the pair works before serving it
+        state["current"] = Served(model, version, columns, features, datetime.now(timezone.utc))
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -96,21 +113,21 @@ def create_app(tracking_uri: str = MLFLOW_TRACKING_URI, features_path: Path = SE
         lifespan=lifespan,
     )
 
-    def zone_rows(zone_id: int) -> pd.DataFrame:
-        rows = state["features"][state["features"]["pickup_zone_id"] == zone_id]
+    def zone_rows(s: Served, zone_id: int) -> pd.DataFrame:
+        rows = s.features[s.features["pickup_zone_id"] == zone_id]
         if rows.empty:
             raise HTTPException(404, f"No forecasts for zone {zone_id}. NYC taxi zones are numbered 1 to 263.")
         return rows
 
-    def predict(rows: pd.DataFrame) -> list[float]:
-        return [round(float(value), 1) for value in state["model"].predict(rows[state["columns"]])]
+    def predict(s: Served, rows: pd.DataFrame) -> list[float]:
+        return [round(float(value), 1) for value in s.model.predict(rows[s.columns])]
 
-    def window() -> Window:
-        hours = state["features"]["pickup_hour_at"]
+    def window(s: Served) -> Window:
+        hours = s.features["pickup_hour_at"]
         return Window(start=hours.min(), end=hours.max())
 
-    def info() -> ModelInfo:
-        version = state["version"]
+    def info(s: Served) -> ModelInfo:
+        version = s.version
         wape = version.tags.get("holdout_wape")
         return ModelInfo(
             model_name=MODEL_NAME,
@@ -119,8 +136,8 @@ def create_app(tracking_uri: str = MLFLOW_TRACKING_URI, features_path: Path = SE
             run_id=version.run_id,
             holdout_month=version.tags.get("holdout_month"),
             holdout_wape=float(wape) if wape else None,
-            loaded_at=state["loaded_at"],
-            forecast_window=window(),
+            loaded_at=s.loaded_at,
+            forecast_window=window(s),
         )
 
     @app.get("/health")
@@ -129,20 +146,21 @@ def create_app(tracking_uri: str = MLFLOW_TRACKING_URI, features_path: Path = SE
 
     @app.get("/model-info", response_model=ModelInfo)
     def model_info() -> ModelInfo:
-        return info()
+        return info(state["current"])
 
     @app.get("/forecast", response_model=Forecast)
     def forecast(
         zone_id: int = Query(description="Taxi zone, 1–263 (132 = JFK Airport)"),
         hour: datetime = Query(description="New York local time, e.g. 2024-02-01T18:00"),
     ) -> Forecast:
+        s = state["current"]
         if hour.tzinfo is not None:
-            raise HTTPException(422, "Give the hour without a timezone: all times are New York local time.")
+            raise HTTPException(422, "Give the hour as YYYY-MM-DDTHH:MM in New York local time, without a timezone.")
         hour = hour.replace(minute=0, second=0, microsecond=0)  # 18:30 is in the 18:00 hour
-        rows = zone_rows(zone_id)
+        rows = zone_rows(s, zone_id)
         row = rows[rows["pickup_hour_at"] == pd.Timestamp(hour)]
         if row.empty:
-            w = window()
+            w = window(s)
             raise HTTPException(
                 404,
                 f"No forecast for {hour:%Y-%m-%dT%H:%M}. Forecasts cover {w.start:%Y-%m-%dT%H:%M} "
@@ -154,30 +172,32 @@ def create_app(tracking_uri: str = MLFLOW_TRACKING_URI, features_path: Path = SE
             zone_name=first["zone_name"],
             borough=first["borough"],
             hour=hour,
-            forecast_trips=predict(row)[0],
-            model_version=str(state["version"].version),
+            forecast_trips=predict(s, row)[0],
+            model_version=str(s.version.version),
         )
 
     @app.get("/forecast/{zone_id}", response_model=DayForecast)
     def forecast_day(zone_id: int) -> DayForecast:
-        rows = zone_rows(zone_id).sort_values("pickup_hour_at")
+        s = state["current"]
+        rows = zone_rows(s, zone_id).sort_values("pickup_hour_at")
         first = rows.iloc[0]
         return DayForecast(
             zone_id=zone_id,
             zone_name=first["zone_name"],
             borough=first["borough"],
-            model_version=str(state["version"].version),
-            hours=[HourForecast(hour=h, forecast_trips=t) for h, t in zip(rows["pickup_hour_at"], predict(rows))],
+            model_version=str(s.version.version),
+            hours=[HourForecast(hour=h, forecast_trips=t) for h, t in zip(rows["pickup_hour_at"], predict(s, rows))],
         )
 
     @app.post("/reload", response_model=ModelInfo)
     def reload() -> ModelInfo:
-        """Re-read the champion and the forecast file, e.g. after a promotion or a dbt build."""
-        try:
-            load()
-        except RuntimeError as e:
-            raise HTTPException(503, f"Reload failed; still serving version {state['version'].version}. {e}")
-        return info()
+        """Re-read the champion and the forecast file. Call it after every dbt build and every promotion."""
+        with reload_lock:
+            try:
+                load()
+            except Exception as e:  # any failure keeps the current model serving
+                raise HTTPException(503, f"Reload failed; still serving version {state['current'].version.version}. {e}")
+        return info(state["current"])
 
     return app
 

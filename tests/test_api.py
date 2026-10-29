@@ -9,6 +9,7 @@ from taxi_mlops.config import FEATURES, MODEL_NAME
 
 @pytest.fixture
 def env(synthetic_warehouse, tmp_path, monkeypatch):
+    # The serving file below mirrors dbt/models/prod/mart_forecast_features.sql — keep the two in step.
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(train, "git_state", lambda: {"git_commit": "abc1234", "git_dirty": "false"})
     features = tmp_path / "forecast_features.parquet"
@@ -130,3 +131,31 @@ def test_failed_reload_keeps_serving_the_old_model(client, env):
     assert response.status_code == 503
     assert "still serving version 1" in response.json()["detail"]
     assert client.get("/forecast/132").json()["model_version"] == "1"
+
+
+def test_startup_with_mlflow_down_says_to_start_it(env):
+    with pytest.raises(RuntimeError, match="isn't reachable"):
+        with TestClient(api.create_app("http://127.0.0.1:9", env["features"])):
+            pass
+
+
+def test_reload_with_corrupt_features_file_keeps_the_old_model(client, env):
+    env["features"].write_bytes(b"this is not a parquet file")
+
+    response = client.post("/reload")
+
+    assert response.status_code == 503
+    assert "still serving version 1" in response.json()["detail"]
+    assert client.get("/forecast/132").json()["model_version"] == "1"
+
+
+def test_reload_refuses_a_features_file_that_doesnt_fit_the_model(client, env):
+    import pandas as pd
+
+    pd.read_parquet(env["features"]).drop(columns=["lag_168h"]).to_parquet(env["features"])
+
+    response = client.post("/reload")
+
+    assert response.status_code == 503
+    assert "lag_168h" in response.json()["detail"]
+    assert client.get("/forecast/132").status_code == 200

@@ -74,23 +74,23 @@ uv run python -m taxi_mlops.train
 
 | # | What happens | Code | Real result |
 |---|---|---|---|
-| 1 | Is the MLflow server running? | [train.py:133](../../src/taxi_mlops/train.py#L133) | yes |
-| 2 | Pick the exam month and the study months | [train.py:136-140](../../src/taxi_mlops/train.py#L136-L140) | exam = Jan 2024, study = Jan–Dec 2023 |
-| 3 | Fetch the rows from the warehouse | [train.py:141-142](../../src/taxi_mlops/train.py#L141-L142) | 2,253,647 study rows, 195,672 exam rows |
-| 4 | Open a new page in the MLflow notebook (a **run**) | [train.py:154](../../src/taxi_mlops/train.py#L154) | |
-| 5 | Train: build the 300 trees | [train.py:91](../../src/taxi_mlops/train.py#L91) | 9 seconds |
-| 6 | Sit the exam: predict every January zone-hour | [train.py:184](../../src/taxi_mlops/train.py#L184) | 195,672 predictions |
-| 7 | Mark it, and record the scores | [train.py:197-198](../../src/taxi_mlops/train.py#L197-L198) | WAPE 0.217 (baseline 0.277) |
+| 1 | Is the MLflow server running? | [train.py:138](../../src/taxi_mlops/train.py#L138) | yes |
+| 2 | Pick the exam month and the study months | [train.py:141-145](../../src/taxi_mlops/train.py#L141-L145) | exam = Jan 2024, study = Jan–Dec 2023 |
+| 3 | Fetch the rows from the warehouse | [train.py:146-147](../../src/taxi_mlops/train.py#L146-L147) | 2,253,647 study rows, 195,672 exam rows |
+| 4 | Open a new page in the MLflow notebook (a **run**) | [train.py:159](../../src/taxi_mlops/train.py#L159) | |
+| 5 | Train: build the 300 trees | [train.py:96](../../src/taxi_mlops/train.py#L96) | 9 seconds |
+| 6 | Sit the exam: predict every January zone-hour | [train.py:189](../../src/taxi_mlops/train.py#L189) | 195,672 predictions |
+| 7 | Mark it, and record the scores | [train.py:203-204](../../src/taxi_mlops/train.py#L203-L204) | WAPE 0.217 (baseline 0.277) |
 
 ### How the features get to the model: five hops
 
 1. **Defined once:** [config.py:23](../../src/taxi_mlops/config.py#L23). `FEATURES = [...]` holds the 8 column names; `TARGET = "trips"`.
-2. **Optionally one is removed:** [train.py:131](../../src/taxi_mlops/train.py#L131). `features = [f for f in FEATURES if f not in args.drop_feature]`.
+2. **Optionally one is removed:** [train.py:136](../../src/taxi_mlops/train.py#L136). `features = [f for f in FEATURES if f not in args.drop_feature]`.
 3. **Fetched from the warehouse:** [features.py:51-57](../../src/taxi_mlops/features.py#L51-L57). `select <those columns> from prod.mart_demand_features`.
 4. **Handed to the model:**
    - Training: `model.fit(train[features], train[TARGET])`, i.e. the clue columns and the answer.
    - Exam: `model.predict(holdout[features])`.
-5. **Written into MLflow:** [train.py:161](../../src/taxi_mlops/train.py#L161). `"features": ",".join(features)` is the `features` parameter you see in the UI. You don't type anything into MLflow; the code reports to it.
+5. **Written into MLflow:** [train.py:166](../../src/taxi_mlops/train.py#L166). `"features": ",".join(features)` is the `features` parameter you see in the UI. You don't type anything into MLflow; the code reports to it.
 
 ### What the score means: a tiny example
 
@@ -257,7 +257,7 @@ Each run records everything needed to recreate it:
 |---|---|
 | Code | `git_commit` tag, plus `git_dirty` (`true` means there were uncommitted edits, so the code isn't exactly any commit) |
 | Data | `train_start`/`train_end`/`holdout_month` params, plus `train_data_hash` / `holdout_data_hash`: a fingerprint of **every row and value** (change one number and the hash changes). MLflow's own dataset *digest* only samples the first 10,000 rows, so it can miss changes elsewhere. |
-| Libraries | `uv.lock`. MLflow also exports it with the model ("Exported 121 dependencies via uv") |
+| Libraries | `uv.lock` pins every library used for training. The saved model lists exactly the four it needs to load: scikit-learn, skops, numpy and pandas, with versions (`MODEL_REQUIREMENTS` in `train.py`). |
 | Randomness | `random_state=42` in code: same inputs, same model |
 | Settings | parameters |
 

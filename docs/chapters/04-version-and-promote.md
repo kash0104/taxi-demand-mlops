@@ -207,7 +207,10 @@ Asked about **JFK on a Tuesday at 6pm** (yesterday 299 trips, last week 373, wee
 During step 7, the first version of the rollback **overwrote** the version's original verdict. Version 3's note "promoted: beats the champion…" was replaced with "manual rollback". **An audit trail that can rewrite itself isn't an audit trail.**
 
 The fix (test-first):
-- **Each version keeps the verdict from when it was evaluated.** A rollback adds separate notes (`manual_reason`, `manual_at`).
+- **Each version's first verdict is permanent.**
+  - A rollback adds separate notes (`manual_reason`, `manual_at`).
+  - If the same version is evaluated again later (say, against a newer champion), the new result goes under `latest_decision` / `latest_reason`.
+  - Real example: I re-evaluated version 1 against today's champion (v3). Its tags now read `decision: promoted` (its original verdict, kept) **and** `latest_decision: rejected` ("not better than the champion (version 3): 0.217 vs 0.212").
 - **Every decision is also appended to a separate log:** the MLflow experiment `taxi-demand-promotions`, one run per decision, never overwritten.
 
 I restored versions 1 and 3's original verdicts from the console output above. Their `decided_at` says the true time wasn't recorded. The promotion log starts after the fix, so it holds the later decisions:
@@ -217,6 +220,7 @@ I restored versions 1 and 3's original verdicts from the console output above. T
 | manual rollback: version 1 | 3 → 1 | manually made champion, replacing version 3 |
 | manual rollback: version 3 | 1 → 3 | manually made champion, replacing version 1 |
 | rejected: version 4 | 3 → 3 | not better than the champion (version 3): 0.215 vs 0.212 |
+| rejected: version 1 (re-evaluated) | 3 → 3 | not better than the champion (version 3): 0.217 vs 0.212 |
 
 ---
 
@@ -251,16 +255,16 @@ I restored versions 1 and 3's original verdicts from the console output above. T
 | What | File and line | What it does |
 |---|---|---|
 | The registry name and log name | [config.py:20-21](../../src/taxi_mlops/config.py#L20-L21) | `MODEL_NAME = "taxi-demand"`, `PROMOTION_EXPERIMENT = "taxi-demand-promotions"` |
-| The new run tag | [train.py:195](../../src/taxi_mlops/train.py#L195) | `mlflow.set_tag("model_uri", model_info.model_uri)` |
+| The new run tag | [train.py:201](../../src/taxi_mlops/train.py#L201) | `mlflow.set_tag("model_uri", model_info.model_uri)` |
 | **The rule** | [promote.py:31-55](../../src/taxi_mlops/promote.py#L31-L55) `decide()` | the 5 checks, in order, each returning a reason |
 | The re-test | [promote.py:58](../../src/taxi_mlops/promote.py#L58) `score()` | loads any model, gives it a month's rows (only the columns *that* model knows), returns WAPE |
 | Registering | [promote.py:80-88](../../src/taxi_mlops/promote.py#L80-L88) `register()` | one version per run; `mlflow.register_model(...)` |
-| Moving a badge | [promote.py:170](../../src/taxi_mlops/promote.py#L170), [198](../../src/taxi_mlops/promote.py#L198) | `client.set_registered_model_alias(MODEL_NAME, "champion", version)` |
-| Writing the verdict | [promote.py:98](../../src/taxi_mlops/promote.py#L98) `record()` | version tags + `decided_at` |
-| The history log | [promote.py:104](../../src/taxi_mlops/promote.py#L104) `log_decision()` | one run per decision in `taxi-demand-promotions` |
-| Rollback | [promote.py:122](../../src/taxi_mlops/promote.py#L122) `rollback()` | moves `@champion`, adds `manual_reason`, logs it |
-| The whole command | [promote.py:148](../../src/taxi_mlops/promote.py#L148) `main()` | the flow above |
-| Tests | `tests/test_promote.py` | 26 tests: every rule, first champion, takeover, rejection, re-running, rollback, history kept |
+| Moving a badge | [promote.py:174](../../src/taxi_mlops/promote.py#L174), [205](../../src/taxi_mlops/promote.py#L205) | `client.set_registered_model_alias(MODEL_NAME, "champion", version)` |
+| Writing the verdict | [promote.py:98](../../src/taxi_mlops/promote.py#L98) `record()` | version tags + `decided_at`. The first verdict is permanent; later evaluations of the same version go under `latest_*` |
+| The history log | [promote.py:108](../../src/taxi_mlops/promote.py#L108) `log_decision()` | one run per decision in `taxi-demand-promotions` |
+| Rollback | [promote.py:126](../../src/taxi_mlops/promote.py#L126) `rollback()` | moves `@champion`, adds `manual_reason`, logs it |
+| The whole command | [promote.py:152](../../src/taxi_mlops/promote.py#L152) `main()` | the flow above |
+| Tests | `tests/test_promote.py` | 28 tests: every rule, first champion, takeover, rejection, re-running, rollback, history kept, re-test failure |
 
 The rule itself, the heart of the chapter:
 
@@ -326,6 +330,12 @@ The champion stays. A newcomer must be strictly better.
 
 **Q: I've heard of "Staging" and "Production" stages in MLflow. Where are they?**
 They were MLflow's older way of doing this, now deprecated. **Aliases** (`@champion`, `@challenger`) replace them and are more flexible: you choose the names.
+
+**Q: What if the champion can't be re-tested, for example while dbt is rebuilding the warehouse?**
+Nothing is promoted. You get `error: couldn't re-test champion version 3 on 2024-01: …` followed by `Nothing was promoted.` Run it again once the warehouse is available.
+
+**Q: What does the saved model need to run?**
+Exactly four libraries, pinned to the versions it was trained with: scikit-learn, skops, numpy and pandas. They're listed in the model's `requirements.txt`. We state them explicitly (`MODEL_REQUIREMENTS` in `train.py`) rather than let MLflow guess. Guessing was slow and would have bundled every project library, dbt included.
 
 **Q: Is promotion automatic now?**
 Not yet. You run the command. In Chapter 6, Airflow runs train → promote every (simulated) month.
@@ -401,7 +411,7 @@ So promotions and rollbacks only move the badge. The API automatically uses what
 <details>
 <summary>5. Why does a rollback write <code>manual_reason</code> instead of overwriting <code>decision</code>?</summary>
 
-So each version keeps the verdict from its evaluation. Overwriting it would erase history, which is exactly the bug found while building this chapter. The promotion log keeps the full sequence.
+So each version keeps the verdict from its first evaluation. Overwriting it would erase history, which is exactly the bug found while building this chapter. Later re-evaluations go under <code>latest_*</code>, and the promotion log keeps the full sequence.
 </details>
 
 <details>

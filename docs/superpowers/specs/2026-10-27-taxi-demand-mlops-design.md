@@ -209,7 +209,8 @@ Calls Claude made on Kashyap's behalf during implementation, each with what it c
 | 13 | MLflow **tracking server** from Chapter 3 (port 5050), not local files | Artifact URIs become `mlflow-artifacts:/…`, so Docker (Ch6) doesn't break old runs; mirrors SageMaker Managed MLflow | One extra terminal while learning |
 | 14 | **Promote the evaluated model as-is** (no refit that includes the holdout month) (Chapter 4) | The champion is exactly the model that was tested; day-ahead lags already use the latest data | The champion's training data lags one month behind |
 | 15 | **Rule adds two checks before the spec's:** committed code (`git_dirty=false`) and a fairness check (the champion must not have trained on the exam month) | Unreproducible models can't be audited; comparing on a month one model trained on is leakage | Stricter than spec §6 |
-| 16 | **Audit trail = version tags (each version's evaluation verdict, never overwritten) + `taxi-demand-promotions` experiment (one run per decision)** | First implementation let rollbacks overwrite verdicts; caught on real runs and fixed test-first | One extra experiment |
+| 16 | **Audit trail = version tags (a version's first verdict is permanent; re-evaluations write `latest_*`, rollbacks `manual_*`) + `taxi-demand-promotions` experiment (one run per decision)** | First implementation let rollbacks and re-evaluations overwrite verdicts; caught on real runs / self-review and fixed test-first | One extra experiment |
+| 17 | **Models declare their libraries** (`MODEL_REQUIREMENTS`: scikit-learn, skops, numpy, pandas) instead of MLflow inferring them | Inference started a slow subprocess per model (stalled tests on a busy machine) or copied the whole `uv.lock`; explicit is fast, lean, and works the same in Docker | Must update the list if the model's libraries change |
 
 **Deferred (minor, not fixed):**
 
@@ -217,6 +218,9 @@ Calls Claude made on Kashyap's behalf during implementation, each with what it c
 - B. A missing month is reported only indirectly (as 44,184 lag mismatches). Fix: a "no gaps in arrived months" test that names the missing month.
 - C. The `us_federal_holidays` seed has no YAML docs.
 - D. (Ch3) Run names omit `min_samples_leaf`, so `--min-samples-leaf` variants share the default run's name.
+- F. (Ch4) The `@champion` alias moves after the verdict tags are written; a crash in between would leave a version tagged "promoted" that isn't champion.
+- G. (Ch4) If `search_runs` itself fails while finding the latest run, the message says "no training run with ID None".
+- H. (Ch4) `--run-id` of a run that crashed after logging its model but before its metrics gives a KeyError traceback.
 - E. (Ch3) A baseline run prints "0% less error than the baseline" (it compares with itself).
 
 **Carry into the Chapter 5 plan:** the API loads `models:/taxi-demand@champion` (never a version number); extend `mart_demand_features` with forecast rows for the 24 hours after the last arrived hour (decision #10); the champion's input signature is int64/bool/double (`load_features` casts).

@@ -188,7 +188,7 @@ From Kashyap's standards:
 | Permanent repo location / GitHub name | **Resolved:** `~/Projects/taxi-demand-mlops` (moved 2026-10-27, before Chapter 3). |
 | Congestion-pricing effect turns out flat? | **Resolved — not flat.** Jan 2024→Jan 2025: +17% total, Yellow Zone +16%, Boro Zone +73%, Airports flat, vs −3% total in the normal year before. The shift is real but *upward* — opposite to the naive guess. Plan unchanged. |
 
-## 12. Decisions made while building Chapters 0–4
+## 12. Decisions made while building Chapters 0–5
 
 Calls Claude made on Kashyap's behalf during implementation, each with what it costs if wrong. Review and overrule any of them.
 
@@ -211,6 +211,8 @@ Calls Claude made on Kashyap's behalf during implementation, each with what it c
 | 15 | **Rule adds two checks before the spec's:** committed code (`git_dirty=false`) and a fairness check (the champion must not have trained on the exam month) | Unreproducible models can't be audited; comparing on a month one model trained on is leakage | Stricter than spec §6 |
 | 16 | **Audit trail = version tags (a version's first verdict is permanent; re-evaluations write `latest_*`, rollbacks `manual_*`) + `taxi-demand-promotions` experiment (one run per decision)** | First implementation let rollbacks and re-evaluations overwrite verdicts; caught on real runs / self-review and fixed test-first | One extra experiment |
 | 17 | **Models declare their libraries** (`MODEL_REQUIREMENTS`: scikit-learn, skops, numpy, pandas) instead of MLflow inferring them | Inference started a slow subprocess per model (stalled tests on a busy machine) or copied the whole `uv.lock`; explicit is fast, lean, and works the same in Docker | Must update the list if the model's libraries change |
+| 18 | **Serving (Chapter 5):** forecast rows live in `mart_demand_features` (`is_forecast`), and dbt `external` model `mart_forecast_features` writes them to `data/forecast_features.parquet`, which the API reads | One feature definition for training and serving (no skew); the API never locks the warehouse (dbt can rebuild while it runs) | Forecast horizon fixed at 24h after the last actual hour |
+| 19 | **API switches models only on `POST /reload`** (no polling); loads `@champion`'s exact version; failed reload keeps the old model (503) | Explicit, testable, no per-request dependency on MLflow; Chapter 6 calls reload after promote | Someone must call reload |
 
 **Deferred (minor, not fixed):**
 
@@ -223,7 +225,7 @@ Calls Claude made on Kashyap's behalf during implementation, each with what it c
 - H. (Ch4) `--run-id` of a run that crashed after logging its model but before its metrics gives a KeyError traceback.
 - E. (Ch3) A baseline run prints "0% less error than the baseline" (it compares with itself).
 
-**Carry into the Chapter 5 plan:** the API loads `models:/taxi-demand@champion` (never a version number); extend `mart_demand_features` with forecast rows for the 24 hours after the last arrived hour (decision #10); the champion's input signature is int64/bool/double (`load_features` casts).
+**Carried into Chapter 5 (done):** the API loads `models:/taxi-demand@champion` (never a version number); extend `mart_demand_features` with forecast rows for the 24 hours after the last arrived hour (decision #10); the champion's input signature is int64/bool/double (`load_features` casts).
 
 **Carried into Chapter 4 (done):** return the logged model URI from `train.main`; filter promotion candidates on `params.model = 'hgb'` (baseline runs have no model); a `score(model, month)` helper so the champion can be re-scored on the challenger's holdout month; consider requiring `git_dirty = false` to promote.
 

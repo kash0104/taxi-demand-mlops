@@ -15,7 +15,7 @@ Everything is open source and runs on a laptop: **dbt + DuckDB** for features, *
 | 2 | [Build features](docs/chapters/02-build-features.md) | dbt | ✅ |
 | 3 | [Train & track experiments](docs/chapters/03-train-and-track.md) | MLflow | ✅ |
 | 4 | [Version & promote models](docs/chapters/04-version-and-promote.md) | MLflow Registry | ✅ |
-| 5 | Serve predictions | FastAPI | — |
+| 5 | [Serve predictions](docs/chapters/05-serve-predictions.md) | FastAPI | ✅ |
 | 6 | Schedule the monthly cycle | Airflow + Docker Compose | — |
 | 7 | Detect drift | Evidently | — |
 | 8 | Close the loop | All | — |
@@ -50,6 +50,16 @@ uv run python -m taxi_mlops.train                    # gradient-boosted trees �
 uv run python -m taxi_mlops.promote                  # register it; becomes @champion only if it wins
 uv run python -m taxi_mlops.promote --rollback-to 1  # make an earlier version champion again
 ```
+
+Serve forecasts (dbt writes tomorrow's features to `data/forecast_features.parquet`; the API never opens the warehouse):
+
+```bash
+uv run uvicorn taxi_mlops.api:app --port 8000
+curl "http://127.0.0.1:8000/forecast?zone_id=132&hour=2024-02-01T18:00"   # → JFK Airport, 275.6 trips, model v3
+curl -X POST http://127.0.0.1:8000/reload                                # pick up a newly promoted champion
+```
+
+Interactive docs: http://127.0.0.1:8000/docs
 
 Promotion rule (in order): code committed → fair comparison → beats the baseline → beats the current champion on the same month. Every decision is written on the model version and appended to the `taxi-demand-promotions` log.
 

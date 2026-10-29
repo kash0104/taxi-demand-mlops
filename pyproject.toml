@@ -11,11 +11,13 @@ dependencies = [
     "dbt-core>=1.11.16,<1.12",
     "dbt-duckdb>=1.11.1",
     "duckdb>=2.0.0",
+    "fastapi>=0.162.0",
     "matplotlib>=3.11.2",
     "mlflow>=3.17.2",
     "numpy>=2.5.4",
     "pandas>=3.1.0",
     "scikit-learn>=1.9.1",
+    "uvicorn>=0.54.0",
 ]
 
 [build-system]
@@ -27,6 +29,7 @@ module-name = "taxi_mlops"
 
 [dependency-groups]
 dev = [
+    "httpx>=0.28.1",
     "pytest>=9.1.1",
 ]
 
@@ -37,4 +40,6 @@ filterwarnings = [
     "ignore::FutureWarning:mlflow.*",
     # Our integer features never have missing values at serving time; Chapter 3's guide explains the hint.
     "ignore:Hint. Inferred schema contains integer:UserWarning",
+    # Starlette's test client suggests a newer httpx package; the current one works fine.
+    "ignore:Using .httpx. with .starlette.testclient. is deprecated",
 ]

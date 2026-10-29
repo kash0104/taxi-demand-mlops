@@ -7,6 +7,7 @@ DATA_DIR = PROJECT_ROOT / "data"
 RAW_DIR = DATA_DIR / "raw"
 PEEK_DIR = DATA_DIR / "peek"
 WAREHOUSE_PATH = DATA_DIR / "warehouse.duckdb"
+SERVING_FEATURES_PATH = DATA_DIR / "forecast_features.parquet"  # written by dbt, read by the API
 
 TRIP_URL_TEMPLATE = "https://d37ci6vzurychx.cloudfront.net/trip-data/yellow_tripdata_{month}.parquet"
 ZONES_URL = "https://d37ci6vzurychx.cloudfront.net/misc/taxi_zone_lookup.csv"

@@ -9,3 +9,4 @@ dbt/.user.yml
 .superpowers/
 /mlflow/
 /mlruns/
+.DS_Store

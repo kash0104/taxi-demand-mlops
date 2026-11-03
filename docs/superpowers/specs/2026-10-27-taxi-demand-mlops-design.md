@@ -188,7 +188,7 @@ From Kashyap's standards:
 | Permanent repo location / GitHub name | **Resolved:** `~/Projects/taxi-demand-mlops` (moved 2026-10-27, before Chapter 3). |
 | Congestion-pricing effect turns out flat? | **Resolved — not flat.** Jan 2024→Jan 2025: +17% total, Yellow Zone +16%, Boro Zone +73%, Airports flat, vs −3% total in the normal year before. The shift is real but *upward* — opposite to the naive guess. Plan unchanged. |
 
-## 12. Decisions made while building Chapters 0–5
+## 12. Decisions made while building Chapters 0–6
 
 Calls Claude made on Kashyap's behalf during implementation, each with what it costs if wrong. Review and overrule any of them.
 
@@ -213,6 +213,9 @@ Calls Claude made on Kashyap's behalf during implementation, each with what it c
 | 17 | **Models declare their libraries** (`MODEL_REQUIREMENTS`: scikit-learn, skops, numpy, pandas) instead of MLflow inferring them | Inference started a slow subprocess per model (stalled tests on a busy machine) or copied the whole `uv.lock`; explicit is fast, lean, and works the same in Docker | Must update the list if the model's libraries change |
 | 18 | **Serving (Chapter 5):** forecast rows live in `mart_demand_features` (`is_forecast`), and dbt `external` model `mart_forecast_features` writes them to `data/forecast_features.parquet`, which the API reads | One feature definition for training and serving (no skew); the API never locks the warehouse (dbt can rebuild while it runs) | Forecast horizon fixed at 24h after the last actual hour |
 | 19 | **API reloads only on `POST /reload`** (no polling) — after every dbt build and promotion; resolves `@champion` to its exact version; checks model/file fit before swapping one frozen bundle; any failure keeps the old model (503) | Explicit, testable, no per-request dependency on MLflow; Chapter 6 runs dbt build → train → promote → reload | Someone must call reload |
+| 20 | **Docker (Chapter 6): one image FROM apache/airflow:3.3.2-python3.12, project libraries in a separate venv, project folder bind-mounted** | Airflow and our libraries never clash; containers share data/MLflow/warehouse with the host so history carries over | Image ~2 GB |
+| 21 | **Replay = Airflow backfill with `catchup=False`, `max_active_runs=1`, month = logical date** | Replaying is deliberate and ordered (each month's challenger meets the previous month's champion) | Kashyap must start backfills |
+| 22 | **DuckDB memory capped** (`DUCKDB_MEMORY_LIMIT`, 4GB / 3GB in Docker) | Uncapped dbt was OOM-killed inside Compose; DuckDB spills to disk past the cap | Slightly slower builds on very large months |
 
 **Deferred (minor, not fixed):**
 
@@ -229,6 +232,8 @@ Calls Claude made on Kashyap's behalf during implementation, each with what it c
 
 **Carried into Chapter 4 (done):** return the logged model URI from `train.main`; filter promotion candidates on `params.model = 'hgb'` (baseline runs have no model); a `score(model, month)` helper so the champion can be re-scored on the challenger's holdout month; consider requiring `git_dirty = false` to promote.
 
-**Carry into the Chapter 6 plan (from the Chapter 5 review):** the dbt `external` model's warehouse view uses the relative path `../data/forecast_features.parquet` — query it only from `dbt/` (or set paths per container); `/reload` has no authentication (fine on localhost; note for Chapter 9); `tests/test_api.py` hand-copies the serving SELECT (keep in sync with `mart_forecast_features.sql`).
+**Carry into the Chapter 8 plan (found in Chapter 6):** monthly retrains use default settings (63 leaves) and keep losing to champion v3 (127 leaves) — retrain with the champion's hyperparameters.
+
+**Carried into Chapter 6 (from the Chapter 5 review):** the dbt `external` model's warehouse view uses the relative path `../data/forecast_features.parquet` — query it only from `dbt/` (or set paths per container); `/reload` has no authentication (fine on localhost; note for Chapter 9); `tests/test_api.py` hand-copies the serving SELECT (keep in sync with `mart_forecast_features.sql`).
 
 **Carry into the Chapter 6 plan:** always call `train.main([...])` with an explicit argument list (argv=None would read the Airflow worker's own arguments); consider raising exceptions from a core function and keeping `parser.exit` only in the CLI wrapper. Also:  pass the replay month to dbt as a variable and test that it arrived; make the data folder configurable by environment variable (for Docker); consider an incremental trips model if builds get slow (about 3× data by 2025-12).

@@ -16,7 +16,7 @@ Everything is open source and runs on a laptop: **dbt + DuckDB** for features, *
 | 3 | [Train & track experiments](docs/chapters/03-train-and-track.md) | MLflow | ✅ |
 | 4 | [Version & promote models](docs/chapters/04-version-and-promote.md) | MLflow Registry | ✅ |
 | 5 | [Serve predictions](docs/chapters/05-serve-predictions.md) | FastAPI | ✅ |
-| 6 | Schedule the monthly cycle | Airflow + Docker Compose | — |
+| 6 | [Schedule the monthly cycle](docs/chapters/06-schedule-the-monthly-cycle.md) | Airflow + Docker Compose | ✅ |
 | 7 | Detect drift | Evidently | — |
 | 8 | Close the loop | All | — |
 | 9 | How this maps to AWS | — | — |
@@ -60,6 +60,16 @@ curl -X POST http://127.0.0.1:8000/reload                                # after
 ```
 
 Interactive docs: http://127.0.0.1:8000/docs
+
+Run everything in Docker, with Airflow replaying one month per run (ingest → dbt build → train → promote → reload API):
+
+```bash
+docker compose up -d --build        # MLflow :5050, API :8000, Airflow :8080 (stop local servers on those ports first)
+docker compose exec airflow airflow backfill create --dag-id taxi_monthly_cycle --from-date 2024-04-01 --to-date 2024-04-01
+docker compose down
+```
+
+Commit before replaying: promotion rejects models trained from uncommitted code.
 
 Promotion rule (in order): code committed → fair comparison → beats the baseline → beats the current champion on the same month. Every decision is written on the model version and appended to the `taxi-demand-promotions` log.
 

@@ -24,7 +24,7 @@ services:
       /opt/taxi-venv/bin/mlflow server
       --backend-store-uri sqlite:////opt/project/mlflow/mlflow.db
       --artifacts-destination /opt/project/mlflow/artifacts
-      --host 0.0.0.0 --port 5050
+      --host 0.0.0.0 --port 5050 --workers 1
       --allowed-hosts "localhost:*,127.0.0.1:*,mlflow:*"
     environment: *env
     ports:
@@ -55,6 +55,7 @@ services:
     environment:
       <<: *env
       API_URL: http://api:8000
+      DUCKDB_MEMORY_LIMIT: 3GB
       AIRFLOW__CORE__DAGS_FOLDER: /opt/project/airflow/dags
       AIRFLOW__CORE__LOAD_EXAMPLES: "false"
       # Local learning setup: no login screen. Never use this on a shared or public machine.

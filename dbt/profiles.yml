@@ -5,3 +5,7 @@ taxi_demand:
       type: duckdb
       path: ../data/warehouse.duckdb
       threads: 4
+      settings:
+        # Cap DuckDB's memory (it spills to disk beyond this). Inside Docker, MLflow, the API and
+        # Airflow share the memory too, and an uncapped build gets killed by the system.
+        memory_limit: "{{ env_var('DUCKDB_MEMORY_LIMIT', '4GB') }}"

@@ -1,0 +1,50 @@
+name: taxi-mlops
+
+x-project: &project
+  image: taxi-mlops:latest
+  build: .
+  volumes:
+    - .:/opt/project              # code, data/, mlflow/ and dbt/ are shared with your Mac
+  working_dir: /opt/project
+
+x-env: &env
+  PYTHONPATH: /opt/project/src
+  MLFLOW_TRACKING_URI: http://mlflow:5050
+  # Let git read the mounted repo (it belongs to your Mac user, not the container's), so every
+  # training run still records its commit and the "code must be committed" promotion rule works.
+  GIT_CONFIG_COUNT: "1"
+  GIT_CONFIG_KEY_0: safe.directory
+  GIT_CONFIG_VALUE_0: /opt/project
+
+services:
+  mlflow:
+    <<: *project
+    entrypoint: []
+    command: >
+      /opt/taxi-venv/bin/mlflow server
+      --backend-store-uri sqlite:////opt/project/mlflow/mlflow.db
+      --artifacts-destination /opt/project/mlflow/artifacts
+      --host 0.0.0.0 --port 5050
+      --allowed-hosts "localhost:*,127.0.0.1:*,mlflow:*"
+    environment: *env
+    ports:
+      - "${MLFLOW_PORT:-5050}:5050"
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:5050/health"]
+      interval: 5s
+      retries: 30
+
+  api:
+    <<: *project
+    entrypoint: []
+    command: /opt/taxi-venv/bin/uvicorn taxi_mlops.api:app --host 0.0.0.0 --port 8000
+    environment: *env
+    ports:
+      - "${API_PORT:-8000}:8000"
+    depends_on:
+      mlflow:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:8000/health"]
+      interval: 5s
+      retries: 30

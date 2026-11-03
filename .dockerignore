@@ -1,0 +1,11 @@
+data/
+mlflow/
+mlruns/
+.venv/
+.git/
+dbt/target/
+dbt/logs/
+.dashboard/
+.superpowers/
+**/__pycache__/
+.DS_Store

@@ -2,7 +2,7 @@
 
 ## In one sentence
 
-We packed the whole system into **containers** that start with one command, and built an **Airflow** workflow that, each time a new month of taxi data "arrives", runs the full cycle by itself: **download the month → rebuild the features → train a new model → promote it only if it wins → refresh the API.**
+We packed the whole system into **containers** that start with one command, and built an **Airflow** workflow that, for every month you ask it to replay, runs the full cycle in order with no further help: **download the month → rebuild the features → train a new model → promote it only if it wins → refresh the API.**
 
 ---
 
@@ -18,7 +18,9 @@ We packed the whole system into **containers** that start with one command, and 
 | 5 | an API serving the champion | you, by hand |
 | **6** | **all of it, every month, automatically** | **Airflow** |
 
-Until now every step was a command typed in the right order, in the right terminal. Real systems can't depend on someone remembering to do that every month. Chapter 6 removes the human from the routine.
+Until now every step was a command typed in the right order, in the right terminal. Real systems can't depend on someone remembering to do that every month. Chapter 6 takes the routine off your hands: **you choose which months to replay, and Airflow does every step of every month.**
+
+One thing to be clear about: our months are all in the past (2024–2025), so Airflow never starts a run *on its own*. You start a replay with a backfill (below). In a live system with fresh data arriving, the same DAG would run automatically on the 1st of each month.
 
 ### Three new ideas, three analogies
 
@@ -113,9 +115,38 @@ All five tasks ✅ in **3 min 34 s**:
 | `promote` | `challenger 0.187 \| champion version 3 scored 0.185` → **REJECTED** (not better than the champion) |
 | `reload_api` | API still on v3, but **tomorrow is now 1 April 2024** |
 
-> **Something worth noticing:** champion v3 keeps winning. It was trained with more detailed trees (127 leaves), while the monthly job retrains with the default 63. Fresh data doesn't help if the settings are weaker. Chapter 8 fixes this by retraining with the champion's own settings.
+> **Something worth noticing:** in February and March, the old champion v3 (trained on 2023) narrowly beat each new monthly model. v3 uses more detailed trees (127 leaves), while the monthly job retrains with the default 63. Keep reading: by April that changes (Step 7).
 
-### Step 6: a month that isn't published yet
+### Step 6: what the independent review changed
+
+A reviewer checked Chapter 6 before you saw it. No critical problems, but five fixes that matter before replaying many months:
+
+| Problem it found | Fix |
+|---|---|
+| The containers' ports were open to **your whole Wi-Fi network**, so anyone nearby could reach MLflow, or Airflow with full admin rights | Every port is bound to `127.0.0.1`: this Mac only |
+| `promote` took "the latest model run", so if you trained something by hand during a replay, it could have judged *your* experiment instead of the month's model | `train` now prints its run ID as its last line; Airflow passes it to `promote --run-id …` (this "pass a value to the next task" feature is called **XCom**) |
+| A month that failed was silently skipped by the next month | `depends_on_past=True`: a month only runs if the previous month's same step succeeded |
+| Airflow wouldn't start unless the API was healthy, but on a fresh setup the API can't start until Airflow has made a first champion | Airflow waits only for MLflow; all services restart if they crash |
+| Not yet proven that multi-month replays run one month at a time | Backfills now always use `--max-active-runs 1`, tested for real in Step 7 |
+
+Because each month now depends on the previous one, Airflow also insists that a backfill states what to do with months that already ran. We use `--reprocess-behavior failed`: run missing months, re-run failed ones, leave successful ones alone.
+
+### Step 7: two months in one go: April and May 2024
+```bash
+docker compose exec airflow airflow backfill create --dag-id taxi_monthly_cycle --from-date 2024-04-01 --to-date 2024-05-01 --max-active-runs 1 --reprocess-behavior failed
+```
+
+| Month | Ran (UTC) | New model | Champion re-tested on the month | Verdict |
+|---|---|---|---|---|
+| April 2024 | 15:27:59 → 15:32:30 | 0.181 | v3: 0.183 | ✅ **promoted**, and v9 becomes champion |
+| May 2024 | 15:32:31 → 15:35:27 | 0.180 | v9: 0.181 | ✅ **promoted**, and v10 becomes champion |
+
+- **One at a time, confirmed:** May started one second after April finished.
+- **Exact handoff, confirmed:** April's promote log shows `promote --run-id 892a72503b884199abca2f859b3450ef`, the run that April's `train` had just created.
+- **The old champion finally lost.** Trained on 2023, v3 held on through February and March. By April, a model trained on fresher months beat it, despite its weaker settings. **Old models fall behind as the world moves on**, which is the whole reason the loop retrains every month.
+- **The API is now on v10**, and "tomorrow" is 1 June 2024.
+
+### Step 8: a month that isn't published yet
 I asked the download step for December 2026 as a one-off test (`airflow tasks test …`, which records nothing):
 ```
 error: Could not download …/yellow_tripdata_2026-12.parquet: HTTP 403. NYC TLC publishes each month about 2 months late, so check that the month exists.
@@ -123,7 +154,7 @@ Task failed
 ```
 The task fails with Chapter 1's clear message, and no half-file is left in `data/raw/`.
 
-### Step 7: the Airflow screens
+### Step 9: the Airflow screens
 
 Open the Airflow UI (http://127.0.0.1:8080 with the normal ports) and click `taxi_monthly_cycle`. You'll see:
 - the schedule `0 0 1 * *` (midnight on the 1st of every month)
@@ -131,7 +162,11 @@ Open the Airflow UI (http://127.0.0.1:8080 with the normal ports) and click `tax
 - the five tasks in order
 - tabs for **Runs**, **Tasks**, **Calendar**, **Backfills**, **Code** and more
 
-The **Trigger** button offers **Single Run** or **Backfill: run this DAG for a range of dates**, so you can replay months without typing commands. Times are shown in your timezone (+05:30), so the March run appears as 05:30 on 1 March.
+The **Trigger** button offers **Single Run** or **Backfill**.
+- **Use Backfill.** Its form asks for the **Date Range**, the **Reprocess Behavior** (choose **Missing and Errored Runs**) and **Max Active Runs** (set **1**), then **Run Backfill**.
+- **Don't use Single Run.** It defaults to *today's* date (November 2026), whose month isn't published, so it fails at `ingest_month`.
+
+Times are shown in your timezone (+05:30), so the March run appears as 05:30 on 1 March.
 
 ---
 
@@ -157,16 +192,17 @@ The **Trigger** button offers **Single Run** or **Backfill: run this DAG for a r
 |---|---|---|
 | The image recipe | [Dockerfile](../../Dockerfile) | start from Airflow 3.3.2, add our libraries in `/opt/taxi-venv` |
 | What not to send to Docker | [.dockerignore](../../.dockerignore) | skip `data/` (GBs), `mlflow/`, `.git/`, `.venv/`… so builds are small and fast |
-| The three services | [docker-compose.yml](../../docker-compose.yml): `mlflow` (line 20), `api` (37), `airflow` (52) | what each runs, its port, what it waits for |
-| Shared folder | [docker-compose.yml:6](../../docker-compose.yml#L6) | `.:/opt/project`: the containers see your project folder |
+| The three services | [docker-compose.yml](../../docker-compose.yml): `mlflow` (line 20), `api` (38), `airflow` (54) | what each runs, its port, what it waits for |
+| Shared folder | [docker-compose.yml:7](../../docker-compose.yml#L7) | `.:/opt/project`: the containers see your project folder |
 | Git inside containers | [docker-compose.yml:15-17](../../docker-compose.yml#L15-L17) | lets git read the mounted repo, so `git_commit`/`git_dirty` and the commit rule still work |
 | MLflow's trusted names | [docker-compose.yml:28](../../docker-compose.yml#L28) | `--allowed-hosts "localhost:*,127.0.0.1:*,mlflow:*"` |
-| DuckDB memory cap | [profiles.yml:11](../../dbt/profiles.yml#L11) + [docker-compose.yml:58](../../docker-compose.yml#L58) | 4 GB by default, 3 GB in Docker |
+| DuckDB memory cap | [profiles.yml:11](../../dbt/profiles.yml#L11) + [docker-compose.yml:60](../../docker-compose.yml#L60) | 4 GB by default, 3 GB in Docker |
 | **The DAG** | [taxi_monthly_cycle.py](../../airflow/dags/taxi_monthly_cycle.py) | below |
-| …which month | [line 6](../../airflow/dags/taxi_monthly_cycle.py#L6) | `MONTH = "{{ logical_date.strftime('%Y-%m') }}"` |
-| …the calendar | [lines 11–17](../../airflow/dags/taxi_monthly_cycle.py#L11-L17) | monthly, 2024-02 to 2025-12, `catchup=False`, one run at a time |
-| …the five tasks | [lines 21–44](../../airflow/dags/taxi_monthly_cycle.py#L21-L44) | each one runs a command you already know from earlier chapters |
-| …the order | [line 46](../../airflow/dags/taxi_monthly_cycle.py#L46) | `ingest_month >> dbt_build >> train >> promote >> reload_api` |
+| …which month | [line 8](../../airflow/dags/taxi_monthly_cycle.py#L8) | `MONTH = "{{ logical_date.strftime('%Y-%m') }}"` |
+| …the calendar | [lines 13–22](../../airflow/dags/taxi_monthly_cycle.py#L13-L22) | monthly, 2024-02 to 2025-12, `catchup=False`, one run at a time, each month waits for the previous one (`depends_on_past`) |
+| …the five tasks | [lines 25–54](../../airflow/dags/taxi_monthly_cycle.py#L25-L54) | each one runs a command you already know from earlier chapters |
+| …train's run ID handed to promote | [line 46](../../airflow/dags/taxi_monthly_cycle.py#L46) | `--run-id {{ ti.xcom_pull(task_ids='train') }}` |
+| …the order | [line 56](../../airflow/dags/taxi_monthly_cycle.py#L56) | `ingest_month >> dbt_build >> train >> promote >> reload_api` |
 
 The DAG adds **no new logic**. Every task is a command from Chapters 1–5. That's deliberate: if a task fails, you can run the same command by hand to debug it.
 
@@ -207,6 +243,20 @@ In the UI, select the run and choose **Clear**, or run `airflow tasks clear taxi
 - dbt rebuilds the same tables
 - promotion registers the new run and decides again
 
+One caveat: if later months have already arrived, dbt rebuilds with *all* of them, and the API's "tomorrow" follows the latest month, not the one you re-ran. Re-running an old month mainly re-checks that month's model.
+
+**Q: Why must months be replayed in order?**
+Each month's steps wait for the previous month's (`depends_on_past`). If you ask for a month whose previous month never ran, it waits forever. Replay forward, starting from the first month you haven't done.
+
+**Q: Can I run things on my Mac while the containers are running?**
+Reading is fine: the MLflow UI, the API, `curl`. But **never run a second MLflow server**, and **don't run `dbt build`, `train`, `promote` or the DuckDB UI on your Mac while a replay is running.** The containers and your Mac share the *same* database files (`mlflow/mlflow.db` and `data/warehouse.duckdb`). Two writers at once can cause "database is locked" errors, or even damage the files, because file locks aren't reliably shared between Docker and your Mac. The port overrides (`MLFLOW_PORT` etc.) let both *start*, but they don't make it safe.
+
+**Q: How do I check the DAG file is valid after editing it?**
+`docker compose exec airflow airflow dags list-import-errors` should say "No data found". Any typo shows up there, with the line number.
+
+**Q: Does this work the same on Linux?**
+This setup assumes a Mac. On Linux, files the containers write would belong to a different user ID; you'd add a `user:` line to `docker-compose.yml`.
+
 ---
 
 ## 6. Hands-on
@@ -238,16 +288,30 @@ Wait until all three show **healthy** or **running** (about a minute). Then open
 - **MLflow:** http://127.0.0.1:5050 (switch to *Model training*)
 - **API docs:** http://127.0.0.1:8000/docs
 
-### 3. Replay April 2024 yourself
-1. In Airflow, open `taxi_monthly_cycle` → **Trigger** → **Backfill**, and set the range to **2024-04-01 → 2024-04-01**.
+### 3. Replay June 2024 yourself
+
+February to May are done. The next month to replay is **June 2024**.
+
+1. In Airflow, open `taxi_monthly_cycle` → **Trigger** → **Backfill**.
+   - **Date Range:** 2024-06-01 → 2024-06-01
+   - **Reprocess Behavior:** Missing and Errored Runs
+   - **Max Active Runs:** 1
+   - then **Run Backfill**
+
+   Or, from a terminal:
+   ```bash
+   docker compose exec airflow airflow backfill create --dag-id taxi_monthly_cycle --from-date 2024-06-01 --to-date 2024-06-01 --max-active-runs 1 --reprocess-behavior failed
+   ```
 2. Watch the five tasks turn green (about 3–4 minutes).
 3. Then check:
-   - the new run in MLflow, with exam month 2024-04
+   - the new run in MLflow, with exam month 2024-06
    - the promote task's log: promoted or rejected, and why
-   - `curl http://127.0.0.1:8000/model-info`: tomorrow should now be **1 May 2024**
+   - `curl http://127.0.0.1:8000/model-info`: tomorrow should now be **1 July 2024**
+
+A backfill for a month that already succeeded does nothing. Pick the next month, or **Clear** the old one.
 
 ### 4. Break it on purpose
-- **Uncommitted code:** add a blank line to `src/taxi_mlops/train.py`, don't commit, replay a month, and read the promote log. Then run `git checkout -- src/taxi_mlops/train.py`.
+- **Uncommitted code:** add a blank line to `src/taxi_mlops/train.py`, don't commit, replay the next month, and read the promote log. Then run `git checkout -- src/taxi_mlops/train.py` and **Clear** that month, so it's retrained from committed code. (The rejected version keeps its "uncommitted" verdict forever. That's the audit trail working.)
 - **API down:** run `docker compose stop api`, replay a month, and watch `reload_api` fail. Then run `docker compose start api`.
 
 ### 5. Stop everything
@@ -263,7 +327,7 @@ This stops the containers. Your data, MLflow history and Airflow history are all
 <details>
 <summary>1. In one sentence, what does Airflow add?</summary>
 
-It runs the monthly cycle (ingest → dbt build → train → promote → reload) by itself, in order, one month at a time, and stops at the first failure.
+For every month you replay, it runs the cycle (ingest → dbt build → train → promote → reload) in order, one month at a time. A failed step stops that month, and the next month waits for it.
 </details>
 
 <details>
@@ -291,9 +355,15 @@ The project folder is mounted into every container at <code>/opt/project</code>,
 </details>
 
 <details>
-<summary>6. Champion v3 beat every monthly retrain so far. Why, and is that a problem?</summary>
+<summary>6. v3 (trained on 2023) beat the monthly models in February and March, then lost in April. What does that tell you?</summary>
 
-The monthly job retrains with default settings (63 leaves), which are weaker than v3's (127 leaves). It's a sign the loop should retrain with the champion's settings, which Chapter 8 does. Meanwhile the promotion rule correctly keeps the better model.
+At first its better settings (127 leaves vs 63) outweighed the newer models' fresher data. As months passed, v3's knowledge aged, and a model trained on more recent months won. Old models fall behind as the world changes, which is why the loop retrains every month. (Chapter 8 also makes retraining reuse the champion's settings.)
+</details>
+
+<details>
+<summary>7. Why does <code>promote</code> receive the run ID from <code>train</code> instead of taking "the latest run"?</summary>
+
+So it judges exactly this month's model. "The latest run" could be an experiment you started by hand during the replay. Airflow passes train's last printed line (its run ID) to promote; this feature is called XCom.
 </details>
 
 ---

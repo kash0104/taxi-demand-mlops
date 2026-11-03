@@ -64,8 +64,9 @@ Interactive docs: http://127.0.0.1:8000/docs
 Run everything in Docker, with Airflow replaying one month per run (ingest → dbt build → train → promote → reload API):
 
 ```bash
-docker compose up -d --build        # MLflow :5050, API :8000, Airflow :8080 (stop local servers on those ports first)
-docker compose exec airflow airflow backfill create --dag-id taxi_monthly_cycle --from-date 2024-04-01 --to-date 2024-04-01
+docker compose up -d --build        # MLflow :5050, API :8000, Airflow :8080 — localhost only (stop local servers on those ports first)
+docker compose exec airflow airflow backfill create --dag-id taxi_monthly_cycle \
+  --from-date 2024-06-01 --to-date 2024-06-01 --max-active-runs 1 --reprocess-behavior failed
 docker compose down
 ```
 

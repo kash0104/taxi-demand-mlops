@@ -27,8 +27,9 @@ services:
       --host 0.0.0.0 --port 5050 --workers 1
       --allowed-hosts "localhost:*,127.0.0.1:*,mlflow:*"
     environment: *env
+    restart: unless-stopped
     ports:
-      - "${MLFLOW_PORT:-5050}:5050"
+      - "127.0.0.1:${MLFLOW_PORT:-5050}:5050"   # this Mac only, not your Wi-Fi network
     healthcheck:
       test: ["CMD", "curl", "-fs", "http://localhost:5050/health"]
       interval: 5s
@@ -39,8 +40,9 @@ services:
     entrypoint: []
     command: /opt/taxi-venv/bin/uvicorn taxi_mlops.api:app --host 0.0.0.0 --port 8000
     environment: *env
+    restart: unless-stopped
     ports:
-      - "${API_PORT:-8000}:8000"
+      - "127.0.0.1:${API_PORT:-8000}:8000"
     depends_on:
       mlflow:
         condition: service_healthy
@@ -64,12 +66,18 @@ services:
       - .:/opt/project
       - airflow-home:/opt/airflow   # Airflow's own database and logs survive container restarts
     ports:
-      - "${AIRFLOW_PORT:-8080}:8080"
+      - "127.0.0.1:${AIRFLOW_PORT:-8080}:8080"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:8080/api/v2/monitor/health"]
+      interval: 10s
+      retries: 30
     depends_on:
       mlflow:
         condition: service_healthy
+      # Not "healthy": on a fresh setup the API can't start until Airflow has made a first champion.
       api:
-        condition: service_healthy
+        condition: service_started
 
 volumes:
   airflow-home:

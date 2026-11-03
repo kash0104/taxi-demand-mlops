@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 import pendulum
 from airflow.providers.standard.operators.bash import BashOperator
 from airflow.sdk import DAG
@@ -15,13 +17,17 @@ with DAG(
     catchup=False,
     # Months must happen in order: March's model is compared with February's champion.
     max_active_runs=1,
-    default_args={"retries": 0},
+    # A month only runs if the previous month's same step succeeded: a failed February must not
+    # be skipped over silently by March.
+    default_args={"retries": 0, "depends_on_past": True},
     tags=["taxi-demand"],
 ) as dag:
     ingest_month = BashOperator(
         task_id="ingest_month",
         bash_command=f"{PYTHON} -m taxi_mlops.ingest {MONTH}",
         cwd="/opt/project",
+        retries=1,  # downloads can fail on a network blip
+        retry_delay=timedelta(minutes=1),
     )
     dbt_build = BashOperator(
         task_id="dbt_build",
@@ -30,17 +36,21 @@ with DAG(
     )
     train = BashOperator(
         task_id="train",
-        bash_command=f"{PYTHON} -m taxi_mlops.train --holdout-month {MONTH}",
+        bash_command=f"{PYTHON} -m taxi_mlops.train --holdout-month {MONTH}",  # last line = run ID
         cwd="/opt/project",
     )
     promote = BashOperator(
         task_id="promote",
-        bash_command=f"{PYTHON} -m taxi_mlops.promote",
+        # train's last printed line is its run ID; Airflow passes it here, so promote judges exactly
+        # this month's model, never some other run that happened to finish later.
+        bash_command=f"{PYTHON} -m taxi_mlops.promote --run-id {{{{ ti.xcom_pull(task_ids='train') }}}}",
         cwd="/opt/project",
     )
     reload_api = BashOperator(
         task_id="reload_api",
-        bash_command="curl -fsS -X POST $API_URL/reload",
+        bash_command="curl -fsS --max-time 120 -X POST $API_URL/reload",
+        retries=1,
+        retry_delay=timedelta(minutes=1),
     )
 
     ingest_month >> dbt_build >> train >> promote >> reload_api

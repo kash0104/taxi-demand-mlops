@@ -164,3 +164,13 @@ def test_saving_a_model_never_has_to_guess_its_libraries(synthetic_warehouse, tr
     run_training(synthetic_warehouse, tracking_uri)
 
     assert guesses == []
+
+
+def test_command_line_prints_the_run_id_last(synthetic_warehouse, tracking_uri, capsys, monkeypatch):
+    # Airflow passes the last line a task prints to the next task, so promote gets the exact run.
+    monkeypatch.setattr("sys.argv", ["train", "--warehouse", str(synthetic_warehouse),
+                                     "--tracking-uri", tracking_uri, "--max-iter", "30"])
+    train.cli()
+
+    last_line = capsys.readouterr().out.strip().splitlines()[-1]
+    assert MlflowClient(tracking_uri).get_run(last_line).info.run_id == last_line

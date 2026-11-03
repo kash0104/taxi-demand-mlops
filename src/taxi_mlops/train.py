@@ -217,5 +217,11 @@ def main(argv: list[str] | None = None) -> str:
     return run.info.run_id
 
 
+def cli() -> None:
+    # The run ID goes last on its own line: Airflow hands a task's last printed line to the next task,
+    # so promote judges exactly this run rather than "whichever run finished most recently".
+    print(main())
+
+
 if __name__ == "__main__":
-    main()
+    cli()

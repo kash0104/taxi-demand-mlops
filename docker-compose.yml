@@ -48,3 +48,27 @@ services:
       test: ["CMD", "curl", "-fs", "http://localhost:8000/health"]
       interval: 5s
       retries: 30
+
+  airflow:
+    <<: *project
+    command: standalone
+    environment:
+      <<: *env
+      API_URL: http://api:8000
+      AIRFLOW__CORE__DAGS_FOLDER: /opt/project/airflow/dags
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      # Local learning setup: no login screen. Never use this on a shared or public machine.
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "true"
+    volumes:
+      - .:/opt/project
+      - airflow-home:/opt/airflow   # Airflow's own database and logs survive container restarts
+    ports:
+      - "${AIRFLOW_PORT:-8080}:8080"
+    depends_on:
+      mlflow:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+
+volumes:
+  airflow-home:

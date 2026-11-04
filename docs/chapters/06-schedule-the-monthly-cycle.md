@@ -71,6 +71,13 @@ docker compose build
 ```
 It takes the official Airflow 3.3.2 image and adds a separate Python environment, `/opt/taxi-venv`, holding *our* libraries (dbt, MLflow, scikit-learn…). Airflow keeps its own Python. They never touch each other, so they can't fight over library versions.
 
+**You only rebuild when the *libraries* change** (`pyproject.toml` / `uv.lock`). Your code isn't inside the image: it's mounted from your Mac (see Q&A), so code and docs edits never need a rebuild.
+
+A lesson from your first try: the original Dockerfile also copied `README.md` into the library-install step. Docker reruns a step whenever a file copied into it changes, so a doc edit triggered a full ~300 MB re-download, which timed out on a slow connection (`Failed to download … network timeout`). The Dockerfile now:
+- copies only the dependency files
+- gives each download 5 minutes (`UV_HTTP_TIMEOUT=300`)
+- keeps downloaded libraries in a Docker build cache, so an interrupted build resumes instead of starting over
+
 ### Step 2: start MLflow and the API in containers
 ```bash
 docker compose up -d mlflow api
@@ -280,9 +287,10 @@ If a port is still taken, `docker compose up` fails with "port is already alloca
 ### 2. Start everything
 ```bash
 cd ~/Projects/taxi-demand-mlops
-docker compose up -d --build
+docker compose up -d
 docker compose ps
 ```
+Add `--build` (`docker compose up -d --build`) only the first time, or after `pyproject.toml` / `uv.lock` change. If a build fails with "network timeout", just run it again: already-downloaded libraries are reused.
 Wait until all three show **healthy** or **running** (about a minute). Then open:
 - **Airflow:** http://127.0.0.1:8080
 - **MLflow:** http://127.0.0.1:5050 (switch to *Model training*)

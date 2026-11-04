@@ -22,7 +22,7 @@ uv run python -m taxi_mlops.duckdb_ui          # DuckDB web UI on :4213; warehou
 uv run python -m taxi_mlops.train [--model baseline] [--holdout-month YYYY-MM] [--drop-feature F]
 uv run python -m taxi_mlops.promote [--run-id ID] [--rollback-to VERSION]
 uv run uvicorn taxi_mlops.api:app --port 8000     # forecast API; POST /reload after every dbt build and promotion
-docker compose up -d --build                      # mlflow :5050, api :8000, airflow :8080 (ports overridable: MLFLOW_PORT/API_PORT/AIRFLOW_PORT)
+docker compose up -d                              # mlflow :5050, api :8000, airflow :8080 (ports overridable: MLFLOW_PORT/API_PORT/AIRFLOW_PORT); --build only after pyproject/uv.lock change
 docker compose exec airflow airflow backfill create --dag-id taxi_monthly_cycle --from-date 2024-06-01 --to-date 2024-06-01 --max-active-runs 1 --reprocess-behavior failed
 ```
 

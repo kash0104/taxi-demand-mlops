@@ -8,8 +8,13 @@ USER airflow
 
 ENV UV_PROJECT_ENVIRONMENT=/opt/taxi-venv \
     UV_PYTHON_DOWNLOADS=never \
-    UV_LINK_MODE=copy
+    UV_LINK_MODE=copy \
+    UV_HTTP_TIMEOUT=300
 WORKDIR /opt/project
-COPY --chown=airflow:root pyproject.toml uv.lock README.md .python-version ./
+# Only the files that define the libraries: copying anything else (like the README) would make every
+# doc edit trigger a full re-download.
+COPY --chown=airflow:root pyproject.toml uv.lock .python-version ./
 # Libraries only; the project's own code is mounted at /opt/project at runtime (see docker-compose.yml).
-RUN uv sync --frozen --no-install-project --no-dev
+# The cache mount keeps downloaded wheels between builds, so a failed or repeated build resumes.
+RUN --mount=type=cache,target=/home/airflow/.cache/uv,uid=50000,gid=0 \
+    uv sync --frozen --no-install-project --no-dev

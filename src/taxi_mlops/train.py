@@ -30,9 +30,12 @@ from taxi_mlops.config import (
 from taxi_mlops.features import available_months, load_features, training_window
 from taxi_mlops.metrics import evaluate
 
+# Shown when MLflow can't be reached. Docker first (Chapter 6 onwards); never both at once, because two
+# servers on one mlflow.db fight over it.
 SERVER_COMMAND = (
+    "docker compose start mlflow   (or, without Docker: "
     f"uv run mlflow server --backend-store-uri sqlite:///{MLFLOW_DIR}/mlflow.db "
-    f"--artifacts-destination {MLFLOW_DIR}/artifacts --host 127.0.0.1 --port 5050"
+    f"--artifacts-destination {MLFLOW_DIR}/artifacts --host 127.0.0.1 --port 5050)"
 )
 SHOWCASE_ZONE = 132  # JFK — busiest zone, so its chart is easy to read
 

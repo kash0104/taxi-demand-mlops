@@ -6,10 +6,13 @@ USER root
 RUN mkdir -p /opt/project /opt/taxi-venv && chown airflow:root /opt/project /opt/taxi-venv
 USER airflow
 
+# Compiling the libraries at build time means tasks never compile them at run time, which is also when
+# Evidently's docstrings would print a harmless SyntaxWarning into the task logs.
 ENV UV_PROJECT_ENVIRONMENT=/opt/taxi-venv \
     UV_PYTHON_DOWNLOADS=never \
     UV_LINK_MODE=copy \
-    UV_HTTP_TIMEOUT=300
+    UV_HTTP_TIMEOUT=300 \
+    UV_COMPILE_BYTECODE=1
 WORKDIR /opt/project
 # Only the files that define the libraries: copying anything else (like the README) would make every
 # doc edit trigger a full re-download.

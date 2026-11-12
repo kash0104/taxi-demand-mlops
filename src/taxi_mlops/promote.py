@@ -45,14 +45,14 @@ def decide(
         return Decision(False, f"the champion (version {champion_version}) was trained on {month}, "
                                f"so comparing them on {month} wouldn't be fair")
     if challenger_wape >= baseline_wape:
-        return Decision(False, f"its error ({challenger_wape:.3f}) doesn't beat the baseline's ({baseline_wape:.3f})")
+        return Decision(False, f"its error ({challenger_wape:.5f}) doesn't beat the baseline's ({baseline_wape:.5f})")
     if champion_wape is None:
-        return Decision(True, f"first model, and it beats the baseline ({challenger_wape:.3f} vs {baseline_wape:.3f})")
+        return Decision(True, f"first model, and it beats the baseline ({challenger_wape:.5f} vs {baseline_wape:.5f})")
     if challenger_wape < champion_wape:
-        return Decision(True, f"beats the champion (version {champion_version}): {challenger_wape:.3f} vs "
-                              f"{champion_wape:.3f}, and the baseline's {baseline_wape:.3f}")
+        return Decision(True, f"beats the champion (version {champion_version}): {challenger_wape:.5f} vs "
+                              f"{champion_wape:.5f}, and the baseline's {baseline_wape:.5f}")
     return Decision(False, f"not better than the champion (version {champion_version}): "
-                           f"{challenger_wape:.3f} vs {champion_wape:.3f}")
+                           f"{challenger_wape:.5f} vs {champion_wape:.5f}")
 
 
 def score(model_uri: str, month: str, warehouse: Path = WAREHOUSE_PATH, tracking_uri: str = MLFLOW_TRACKING_URI) -> float:
@@ -199,7 +199,7 @@ def main(argv: list[str] | None = None) -> Decision:
     )
     tags = {"decision": "promoted" if decision.promote else "rejected", "reason": decision.reason, "compared_on_month": month}
     if champion:
-        tags |= {"compared_with_version": str(champion.version), "champion_wape_on_month": f"{champion_wape:.4f}"}
+        tags |= {"compared_with_version": str(champion.version), "champion_wape_on_month": f"{champion_wape:.5f}"}
     record(client, version, tags)
     if decision.promote:
         client.set_registered_model_alias(MODEL_NAME, "champion", version.version)
@@ -210,8 +210,8 @@ def main(argv: list[str] | None = None) -> Decision:
     log_decision(tags["decision"], str(version.version), champion_before,
                  str(version.version) if decision.promote else champion_before, decision.reason, month, metrics)
 
-    champion_text = f"version {champion.version} scored {champion_wape:.3f}" if champion else "none yet"
-    print(f"  exam month {month}: challenger {challenger_wape:.3f} | champion {champion_text} | baseline {baseline_wape:.3f}")
+    champion_text = f"version {champion.version} scored {champion_wape:.5f}" if champion else "none yet"
+    print(f"  exam month {month}: challenger {challenger_wape:.5f} | champion {champion_text} | baseline {baseline_wape:.5f}")
     print(f"  decision: {'PROMOTED' if decision.promote else 'REJECTED'} — {decision.reason}")
     now = version.version if decision.promote else (champion.version if champion else None)
     print(f"  champion is now: {f'version {now} -> models:/{MODEL_NAME}@champion' if now else 'none'}")

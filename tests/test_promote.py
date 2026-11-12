@@ -41,6 +41,14 @@ def test_tie_keeps_the_champion():
     assert not decide(challenger_wape=0.217, baseline_wape=0.277, champion_wape=0.217, champion_version="1").promote
 
 
+def test_reason_shows_a_narrow_win_rather_than_an_apparent_tie():
+    # June 2024 replay: version 11 beat version 10 by 0.00007, which 3 decimals printed as "0.186 vs 0.186".
+    decision = decide(challenger_wape=0.18636, baseline_wape=0.23864, champion_wape=0.18643, champion_version="10")
+
+    assert decision.promote
+    assert "0.18636" in decision.reason and "0.18643" in decision.reason
+
+
 def test_beating_champion_is_not_enough_without_beating_baseline():
     decision = decide(challenger_wape=0.28, baseline_wape=0.277, champion_wape=0.29, champion_version="1")
 

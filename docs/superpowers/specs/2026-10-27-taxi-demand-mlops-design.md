@@ -188,7 +188,7 @@ From Kashyap's standards:
 | Permanent repo location / GitHub name | **Resolved:** `~/Projects/taxi-demand-mlops` (moved 2026-10-27, before Chapter 3). |
 | Congestion-pricing effect turns out flat? | **Resolved — not flat.** Jan 2024→Jan 2025: +17% total, Yellow Zone +16%, Boro Zone +73%, Airports flat, vs −3% total in the normal year before. The shift is real but *upward* — opposite to the naive guess. Plan unchanged. |
 
-## 12. Decisions made while building Chapters 0–6
+## 12. Decisions made while building Chapters 0–7
 
 Calls Claude made on Kashyap's behalf during implementation, each with what it costs if wrong. Review and overrule any of them.
 
@@ -217,6 +217,12 @@ Calls Claude made on Kashyap's behalf during implementation, each with what it c
 | 21 | **Replay = Airflow backfill with `catchup=False`, `max_active_runs=1`, month = logical date** | Replaying is deliberate and ordered (each month's challenger meets the previous month's champion) | Kashyap must start backfills |
 | 22 | **DuckDB memory capped** (`DUCKDB_MEMORY_LIMIT`, 4GB / 3GB in Docker) | Uncapped dbt was OOM-killed inside Compose; DuckDB spills to disk past the cap | Slightly slower builds on very large months |
 | 23 | **Replay safety (from the Chapter 6 review):** train's run ID handed to promote via XCom; `depends_on_past=True` with backfills using `--max-active-runs 1 --reprocess-behavior failed`; ports bound to 127.0.0.1; Airflow waits for MLflow only; restart policies | A month judges exactly its own model, months run in order and never skip a failure, nothing is exposed to the network, and the first champion can be created from scratch | Months must be replayed in order |
+| 24 | **pandas pinned `>=2.3.3,<3`** (Chapter 7) | Evidently 0.7.23 (latest) imports `infer_dtype_from_object`, which pandas 3 removed; its metadata doesn't say so. All 119 tests pass on 2.3.3 and data fingerprints are unchanged (`851cd7a2c9c9d642` for 2024-06 under both) | Unpin when Evidently supports pandas 3; models logged before Chapter 7 record pandas==3.1.0, so MLflow prints a harmless mismatch warning when loading them |
+| 25 | **Drift columns = the 4 demand columns** (`trips`, `lag_24h`, `lag_168h`, `rolling_mean_7d`); calendar columns excluded | Calendar columns differ only by how the weekdays fall (`day_of_week` scored 0.059–0.060 in Mar–Jun 2024); with all 9 columns, "half the columns drifted" would need a calendar column to drift | A purely calendar-driven change goes unflagged |
+| 26 | **Drift = Evidently Wasserstein distance (normed) ≥ 0.05 per column; dataset drift = at least 2 of 4; reference = the same month a year earlier** | Measured: score ≈ 0.003 per 1% change in demand (2024: +4% to +8% → 0.009 to 0.025), so 0.05 ≈ a 15% shift. Evidently's default 0.1 (~30%) would miss even Jan 2025 (+17.4% → 0.055, a `data/peek` look-ahead). KS p-values flag every month at ~190k rows | A judgement call; Jan 2025's preview sits just above it |
+| 27 | **Monitoring = experiment `taxi-demand-monitoring`, one run per check-up**: params (month, reference, champion, settings), metrics at step = months since 2024-01, `decision`/`reason` tags, `drift_report.html` | Spec §6 monitoring view; a month's numbers, report and decision stay together | Runs made by hand share the experiment with Airflow's (told apart by params and time) |
+| 28 | **DAG: `monitor` → `retrain_or_skip` (`@task.branch`) → `train` → `promote` → `reload_api`, or straight to `reload_api`**; `reload_api` trigger rule `none_failed_min_one_success`; DAG param `force_retrain`; the image compiles bytecode | The API needs the new forecast rows every month; the branch refuses unexpected monitor output rather than guessing; operators need an override; compiled bytecode keeps an Evidently SyntaxWarning out of task logs | Image 6.4 GB (was 5.3) |
+| 29 | **The performance check is skipped (not failed) when the champion trained on the month; MLflow-down errors point to `docker compose start mlflow` first** | Re-running an old month would flatter the champion; the old advice would start a second server on `mlflow.db` | A re-run month can only retrain on drift or force |
 
 **Deferred (minor, not fixed):**
 
@@ -228,12 +234,15 @@ Calls Claude made on Kashyap's behalf during implementation, each with what it c
 - G. (Ch4) If `search_runs` itself fails while finding the latest run, the message says "no training run with ID None".
 - H. (Ch4) `--run-id` of a run that crashed after logging its model but before its metrics gives a KeyError traceback.
 - E. (Ch3) A baseline run prints "0% less error than the baseline" (it compares with itself).
+- I. (Ch7) No trip-volume (completeness) test. TLC's own September 2023 file is ~95% empty from the afternoon of 21 Sep to 24 Sep (both meter vendors). dbt zero-fills those hours, so every test passes, but it skews Sept 2023's lags, every training window that includes it, and the Sept 2024 drift reference (which drifted in all 4 columns, +28.5%). Fix: a dbt test flagging days far below their weekday norm (cf. Armakuni's ≥95% completeness SLA).
 
 **Carried into Chapter 5 (done):** the API resolves `@champion` to its version (never a hard-coded number) and loads that version; extend `mart_demand_features` with forecast rows for the 24 hours after the last arrived hour (decision #10); the champion's input signature is int64/bool/double (`load_features` casts).
 
 **Carried into Chapter 4 (done):** return the logged model URI from `train.main`; filter promotion candidates on `params.model = 'hgb'` (baseline runs have no model); a `score(model, month)` helper so the champion can be re-scored on the challenger's holdout month; consider requiring `git_dirty = false` to promote.
 
 **Carry into the Chapter 8 plan (found in Chapter 6):** monthly retrains use default settings (63 leaves) and keep losing to champion v3 (127 leaves) — retrain with the champion's hyperparameters. Promotion margin: in the June 2024 replay v11 beat v10 by 0.00007 WAPE (0.18636 vs 0.18643, ~0.04%) — decide whether `decide()` should require a minimum improvement so the champion doesn't change hands on noise.
+
+**Carry into the Chapter 8 plan (found in Chapter 7):** the performance trigger can't tell a harder month from a worse model. July 2024 fired (+11.7%) while the baseline's error rose 31% (4th of July week), and the retrained v12 lost to the champion; consider judging the champion against the baseline on the same month instead of against its own exam score. Add the trip-volume test (deferred I) and decide how the monitor treats a broken reference month. Monitoring history starts June 2024 (by hand) / July 2024 (Airflow). January 2025's drift will be decided by the real pipeline (preview 0.055 vs threshold 0.05).
 
 **Resolved in Chapter 6 (from the Chapter 5 review):** the dbt `external` model's warehouse view uses the relative path `../data/forecast_features.parquet` — query it only from `dbt/` (or set paths per container); `/reload` has no authentication (fine on localhost; note for Chapter 9); `tests/test_api.py` hand-copies the serving SELECT (keep in sync with `mart_forecast_features.sql`).
 

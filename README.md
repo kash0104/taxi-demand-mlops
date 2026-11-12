@@ -17,7 +17,7 @@ Everything is open source and runs on a laptop: **dbt + DuckDB** for features, *
 | 4 | [Version & promote models](docs/chapters/04-version-and-promote.md) | MLflow Registry | ✅ |
 | 5 | [Serve predictions](docs/chapters/05-serve-predictions.md) | FastAPI | ✅ |
 | 6 | [Schedule the monthly cycle](docs/chapters/06-schedule-the-monthly-cycle.md) | Airflow + Docker Compose | ✅ |
-| 7 | Detect drift | Evidently | — |
+| 7 | [Detect drift](docs/chapters/07-detect-drift.md) | Evidently | ✅ |
 | 8 | Close the loop | All | — |
 | 9 | How this maps to AWS | — | — |
 
@@ -61,16 +61,23 @@ curl -X POST http://127.0.0.1:8000/reload                                # after
 
 Interactive docs: http://127.0.0.1:8000/docs
 
-Run everything in Docker, with Airflow replaying one month per run (ingest → dbt build → train → promote → reload API):
+Run everything in Docker, with Airflow replaying one month per run (ingest → dbt build → monitor → train and promote only if needed → reload API):
 
 ```bash
 docker compose up -d                # MLflow :5050, API :8000, Airflow :8080 — localhost only (first time / after dependency changes: add --build)
 docker compose exec airflow airflow backfill create --dag-id taxi_monthly_cycle \
-  --from-date 2024-07-01 --to-date 2024-07-01 --max-active-runs 1 --reprocess-behavior failed
+  --from-date 2024-10-01 --to-date 2024-10-01 --max-active-runs 1 --reprocess-behavior failed
+# add --dag-run-conf '{"force_retrain": true}' to retrain whatever the monitor finds
 docker compose down
 ```
 
 Commit before replaying: promotion rejects models trained from uncommitted code.
+
+Retrain rule (the `monitor` step, every month): retrain when there is no champion, when the champion's error (WAPE) on the new month is more than 10% worse than when it was tested, when Evidently finds drift in at least 2 of the 4 demand columns against the same month a year earlier (Wasserstein distance ≥ 0.05, about a 15% shift), or when forced. Each check-up is a run in the `taxi-demand-monitoring` experiment, with the Evidently report attached. Check a month by hand (records a check-up, never trains):
+
+```bash
+uv run python -m taxi_mlops.monitor --month 2024-09 [--drift-threshold 0.1] [--max-wape-increase 0.10]
+```
 
 Promotion rule (in order): code committed → fair comparison → beats the baseline → beats the current champion on the same month. Every decision is written on the model version and appended to the `taxi-demand-promotions` log.
 

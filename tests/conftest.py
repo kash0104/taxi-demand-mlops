@@ -1,6 +1,8 @@
 import duckdb
 import pytest
 
+from taxi_mlops import train
+
 SYNTHETIC_MART_SQL = """
 create schema prod;
 create table prod.mart_demand_features as
@@ -52,3 +54,11 @@ def synthetic_warehouse(tmp_path):
     con.execute(SYNTHETIC_MART_SQL)
     con.close()
     return path
+
+
+@pytest.fixture
+def env(synthetic_warehouse, tmp_path, monkeypatch):
+    """The synthetic warehouse plus an empty MLflow store, with git reported clean so promotion can happen."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(train, "git_state", lambda: {"git_commit": "abc1234", "git_dirty": "false"})
+    return {"warehouse": str(synthetic_warehouse), "uri": f"sqlite:///{tmp_path}/mlflow.db"}

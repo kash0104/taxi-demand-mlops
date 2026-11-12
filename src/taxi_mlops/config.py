@@ -38,6 +38,8 @@ TRAIN_MONTHS = 12
 # Retrain rule. Drift compares each new month with the same month a year earlier, on the columns that carry
 # demand only: calendar columns differ just by how the weekdays fall, which is not a change in the world.
 DRIFT_COLUMNS = ["trips", "lag_24h", "lag_168h", "rolling_mean_7d"]
+# A distance, not a p-value test: with ~190k rows a month, p-values call even a 4% change "drift".
+DRIFT_METHOD = "wasserstein"
 DRIFT_THRESHOLD = 0.05  # Wasserstein distance (normed): about 0.003 per 1% change in demand, so ~a 15% shift
 DRIFT_SHARE = 0.5  # dataset drift = at least half of DRIFT_COLUMNS drifted
 MAX_WAPE_INCREASE = 0.10  # retrain when the champion's error is more than 10% worse than when it was tested

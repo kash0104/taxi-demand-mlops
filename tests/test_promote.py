@@ -83,13 +83,6 @@ def test_decision_is_a_plain_value():
 # On the synthetic data: baseline WAPE 0.060, 30 trees 0.058, 100 trees 0.048, 1 tree 0.738.
 
 
-@pytest.fixture
-def env(synthetic_warehouse, tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(train, "git_state", lambda: {"git_commit": "abc1234", "git_dirty": "false"})
-    return {"warehouse": str(synthetic_warehouse), "uri": f"sqlite:///{tmp_path}/mlflow.db"}
-
-
 def train_run(env, *args):
     return train.main(["--warehouse", env["warehouse"], "--tracking-uri", env["uri"], "--max-iter", "30", *args])
 

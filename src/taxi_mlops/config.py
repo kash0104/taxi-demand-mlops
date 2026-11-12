@@ -40,6 +40,6 @@ TRAIN_MONTHS = 12
 DRIFT_COLUMNS = ["trips", "lag_24h", "lag_168h", "rolling_mean_7d"]
 # A distance, not a p-value test: with ~190k rows a month, p-values call even a 4% change "drift".
 DRIFT_METHOD = "wasserstein"
-DRIFT_THRESHOLD = 0.05  # Wasserstein distance (normed): about 0.003 per 1% change in demand, so ~a 15% shift
+DRIFT_THRESHOLD = 0.05  # Wasserstein (normed): trips moves ~0.003 per 1% change in demand (~15%); 2024 normal max 0.037
 DRIFT_SHARE = 0.5  # dataset drift = at least half of DRIFT_COLUMNS drifted
 MAX_WAPE_INCREASE = 0.10  # retrain when the champion's error is more than 10% worse than when it was tested

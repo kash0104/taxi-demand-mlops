@@ -68,9 +68,10 @@ What the score means in real terms, measured on our data:
 | Aug 2024 | +6.2% | 0.020 |
 | Sep 2024 | +28.5% | 0.087 |
 
-**Rule of thumb: score ≈ 0.003 × the % change in demand.**
-- Our alarm at **0.05** therefore means "demand moved by about 15%". That's roughly double a normal year's movement (+4% to +8%).
-- Evidently's own default of 0.1 would mean about 30%.
+**Rule of thumb for `trips`: score ≈ 0.003 × the % change in demand.**
+- So for `trips`, our alarm at **0.05** means "demand moved by about 15%". That's roughly double a normal year's movement (+4% to +8%). Evidently's own default of 0.1 would mean about 30%.
+- The three clue columns are noisier, and the smoothed ones react more strongly. In the normal months (February to August 2024) they peaked at 0.026 (`lag_24h`), 0.031 (`lag_168h`) and 0.037 (`rolling_mean_7d`), against 0.025 for `trips`.
+- Because 2 of the 4 columns must cross 0.05, dataset drift can fire at a somewhat smaller shift than 15%: roughly 11–15%, judging from those months. That's still well above a normal year.
 
 ### The new monthly cycle
 
@@ -122,12 +123,12 @@ I checked that nothing else moved:
 
 Before writing any rule, I ran Evidently on every month we had, against the same month a year earlier. These were throwaway scripts; nothing was saved. Three findings shaped the design.
 
-**Finding 1: Evidently's default settings would never raise the alarm here.** Its default threshold is 0.1, and every 2024 month scored between 0.009 and 0.025. To test the one real shift we know about, I compared **January 2025** (congestion pricing started on 5 January) with January 2024:
+**Finding 1: Evidently's default settings would never raise the alarm here.** Its default threshold is 0.1, and every 2024 month scored between 0.009 and 0.025 on `trips`, and no column went above 0.037. To test the one real shift we know about, I compared **January 2025** (congestion pricing started on 5 January) with January 2024:
 - pickups rose **+17.4%**;
 - the share of zone-hours with no trips at all fell from 61% to 51%;
 - the score was only **0.055**, so the default would not have rung.
 
-> Honesty note: January 2025 hasn't "arrived" in the replay yet. I computed it from `data/peek/`, the Chapter 1 look-ahead folder that the pipeline never reads. The threshold of 0.05 comes from "about a 15% change in demand, double a normal year". January 2025 happens to land just above it. When the replay reaches January 2025 (Chapter 8), the real pipeline decides, not this preview.
+> Honesty note: January 2025 hasn't "arrived" in the replay yet. I computed it from `data/peek/`, the Chapter 1 look-ahead folder that the pipeline never reads. The threshold of 0.05 comes from the normal months: about double the biggest `trips` score (0.025), and a third above the biggest score on any column (0.037, `rolling_mean_7d` in April). January 2025 happens to land just above it. When the replay reaches January 2025 (Chapter 8), the real pipeline decides, not this preview.
 
 **Finding 2: tests based on "p-values" cry wolf.** The classic alternative is the KS (Kolmogorov–Smirnov) test. It asks "could these two months come from exactly the same distribution?" and answers with a p-value; a small p-value means "no".
 
@@ -300,7 +301,7 @@ With the default threshold, only `rolling_mean_7d` counts as drifted, so Septemb
 
 ### Step 10: a misleading error message, fixed
 
-I stopped MLflow (`docker compose stop mlflow`) and ran the monitor. It failed cleanly with exit code 1 and logged nothing. But the message said to start a *local* MLflow server. That advice dates from Chapter 3, and since Chapter 6 following it would put two MLflow servers on the same database. Every command (train, promote, monitor, API) now says:
+I stopped MLflow (`docker compose stop mlflow`) and ran the monitor. It failed cleanly with exit code 1 and logged nothing. But the message said to start a *local* MLflow server. That advice dates from Chapter 3, and since Chapter 6 following it would put two MLflow servers on the same database. Train, promote and monitor now say this (the API's own error message gives the same advice):
 ```
 error: no MLflow server at http://127.0.0.1:5050. Start one in another terminal:
   docker compose start mlflow   (or, without Docker: uv run mlflow server …)
@@ -320,8 +321,8 @@ error: no MLflow server at http://127.0.0.1:5050. Start one in another terminal:
 
 Inside each run:
 - **Parameters:** the month, its reference month, the champion version and the settings.
-- **Metrics:** `champion_wape`, `champion_exam_wape`, `champion_wape_change`, `baseline_wape`, `drift_share`, and one `drift_<column>` per column. All of them are logged at **step = months since January 2024** (June = 5 … September = 8), so they line up in month order.
-- **Tags:** `decision` and `reason`.
+- **Metrics:** `champion_wape`, `champion_exam_wape` and `champion_wape_change` (only when the champion was scored), `baseline_wape`, `drift_share`, and one `drift_<column>` per column. All of them are logged at **step = months since January 2024** (June = 5 … September = 8), so they line up in month order.
+- **Tags:** `decision`, `reason` and `triggered_by`: the Airflow run ID (e.g. `backfill__2024-07-01T00:00:00+00:00`) or `by hand`. The review added this tag after these five check-ups had run, so I tagged them afterwards from the logs above. From October on, the monitor writes it itself.
 - **Artifacts → `drift_report.html`** (3.8 MB): Evidently's report. It shows a summary ("Dataset Drift is NOT detected … 4 Columns, 0 Drifted Columns") and, per column, last year's and this year's distributions side by side. It displays inside MLflow; for full screen, use the download arrow and open the file in your browser.
 
 **Airflow** (http://127.0.0.1:8080): August's run shows `train` and `promote` as **skipped**. Each task's log shows exactly what it printed (as quoted above).
@@ -357,23 +358,23 @@ Inside each run:
 |---|---|
 | The settings: which columns, the method, 0.05, half the columns, 10% | [config.py:40-45](../../src/taxi_mlops/config.py#L40-L45) |
 | The monitoring experiment's name | [config.py:23](../../src/taxi_mlops/config.py#L23) |
-| `Drift`: which columns drifted, and the share | [monitor.py:32-43](../../src/taxi_mlops/monitor.py#L32-L43) |
-| Running Evidently (`DataDriftPreset`) | [monitor.py:52-63](../../src/taxi_mlops/monitor.py#L52-L63) |
-| The retrain rule, `decide()` | [monitor.py:66-99](../../src/taxi_mlops/monitor.py#L66-L99) |
-| … no champion → retrain | [monitor.py:78](../../src/taxi_mlops/monitor.py#L78) |
-| … champion trained on this month → performance check skipped | [monitor.py:80](../../src/taxi_mlops/monitor.py#L80) |
-| … error more than 10% worse → retrain | [monitor.py:85](../../src/taxi_mlops/monitor.py#L85) |
-| … half the columns drifted → retrain | [monitor.py:93](../../src/taxi_mlops/monitor.py#L93) |
-| … forced → retrain | [monitor.py:97](../../src/taxi_mlops/monitor.py#L97) |
-| Which month, and its reference (12 months earlier) | [monitor.py:124-125](../../src/taxi_mlops/monitor.py#L124-L125) |
-| Scoring the champion (reuses promote's `score`) | [monitor.py:143](../../src/taxi_mlops/monitor.py#L143) |
-| Saving to MLflow: metrics at the month's step, the decision, the report | [monitor.py:175-177](../../src/taxi_mlops/monitor.py#L175-L177) |
-| The last line Airflow reads | [monitor.py:194](../../src/taxi_mlops/monitor.py#L194) |
-| DAG: the `force_retrain` setting | [taxi_monthly_cycle.py:25](../../airflow/dags/taxi_monthly_cycle.py#L25) |
-| DAG: the `monitor` task | [taxi_monthly_cycle.py:40](../../airflow/dags/taxi_monthly_cycle.py#L40) |
-| DAG: the fork (`retrain_or_skip`) | [taxi_monthly_cycle.py:47-52](../../airflow/dags/taxi_monthly_cycle.py#L47-L52) |
-| DAG: why `reload_api` runs on both paths | [taxi_monthly_cycle.py:73](../../airflow/dags/taxi_monthly_cycle.py#L73) |
-| DAG: the wiring | [taxi_monthly_cycle.py:76-78](../../airflow/dags/taxi_monthly_cycle.py#L76-L78) |
+| `Drift`: which columns drifted, and the share | [monitor.py:33-44](../../src/taxi_mlops/monitor.py#L33-L44) |
+| Running Evidently (`DataDriftPreset`) | [monitor.py:53-64](../../src/taxi_mlops/monitor.py#L53-L64) |
+| The retrain rule, `decide()` | [monitor.py:67-100](../../src/taxi_mlops/monitor.py#L67-L100) |
+| … no champion → retrain | [monitor.py:79](../../src/taxi_mlops/monitor.py#L79) |
+| … champion trained on this month → performance check skipped | [monitor.py:81](../../src/taxi_mlops/monitor.py#L81) |
+| … error more than 10% worse → retrain | [monitor.py:86](../../src/taxi_mlops/monitor.py#L86) |
+| … half the columns drifted → retrain | [monitor.py:94](../../src/taxi_mlops/monitor.py#L94) |
+| … forced → retrain | [monitor.py:98](../../src/taxi_mlops/monitor.py#L98) |
+| Which month, and its reference (12 months earlier) | [monitor.py:125-126](../../src/taxi_mlops/monitor.py#L125-L126) |
+| Scoring the champion (reuses promote's `score`) | [monitor.py:144](../../src/taxi_mlops/monitor.py#L144) |
+| Saving to MLflow: metrics at the month's step, the decision, who ran it, the report | [monitor.py:176-183](../../src/taxi_mlops/monitor.py#L176-L183) |
+| The last line Airflow reads | [monitor.py:200](../../src/taxi_mlops/monitor.py#L200) |
+| DAG: the `force_retrain` setting | [taxi_monthly_cycle.py:26](../../airflow/dags/taxi_monthly_cycle.py#L26) |
+| DAG: the `monitor` task | [taxi_monthly_cycle.py:41](../../airflow/dags/taxi_monthly_cycle.py#L41) |
+| DAG: the fork (`retrain_or_skip`) | [taxi_monthly_cycle.py:48-53](../../airflow/dags/taxi_monthly_cycle.py#L48-L53) |
+| DAG: why `reload_api` runs on both paths | [taxi_monthly_cycle.py:74](../../airflow/dags/taxi_monthly_cycle.py#L74) |
+| DAG: the wiring | [taxi_monthly_cycle.py:77-79](../../airflow/dags/taxi_monthly_cycle.py#L77-L79) |
 | The tests | [tests/test_monitor.py](../../tests/test_monitor.py) |
 
 ---
@@ -396,10 +397,10 @@ Seasons. August against July would differ every year (holidays, summer), so the 
 The other 5 come from the calendar (hour, weekday, weekend, holiday) or are the zone list. They "differ" only by how the weekdays fall, which says nothing about the world. Including them would also make "half the columns drifted" nearly impossible.
 
 **Why 0.05 and not Evidently's 0.1?**
-On our data a score of 0.1 means about a 30% change in demand, which is too big to wait for. 0.05 means about 15%, roughly double a normal year's movement. It's a judgement call, and the hands-on below lets you move it and watch the decisions change.
+For `trips`, a score of 0.1 means about a 30% change in demand, which is too big to wait for, and 0.05 means about 15%, roughly double a normal year's movement. The smoothed clue columns react more strongly, so in practice dataset drift (2 of 4) can fire from roughly an 11–15% shift. That's still well clear of a normal year: no normal month scored above 0.037 on any column. It's a judgement call, and the hands-on below lets you move it and watch the decisions change.
 
 **Wasn't 0.05 chosen to catch January 2025?**
-It's a fair suspicion, because January 2025's preview scored 0.055, just above it. The threshold came from the normal-year numbers (the biggest was 0.025, so double that is 0.05). But I did see January 2025 first, which is why the guide says so. The real test comes in Chapter 8.
+It's a fair suspicion, because January 2025's preview scored 0.055, just above it. The threshold came from the normal-year numbers: double the biggest `trips` score (0.025), and a third above the biggest on any column (0.037). But I did see January 2025 first, which is why the guide says so. The real test comes in Chapter 8.
 
 **Why not a statistical test with p-values?**
 With 190,000 rows, p-values call even a 4% change "different" (Step 2). We want to know *how big* the change is, so we use a distance.
@@ -418,11 +419,15 @@ It tells the monitor to say "retrain" whatever it finds, and the reason records 
 - A task's **trigger rule** says when it may start. By default a task needs all the tasks before it to succeed. `reload_api` uses `none_failed_min_one_success` instead, meaning "nothing before me failed, and at least one succeeded". So it runs after `promote` *or* straight after the branch, but never after a failure.
 
 **What if the monitor crashes, or prints something unexpected?**
-- If it crashes, the task fails, nothing after it runs, and the next month waits (`depends_on_past`, from Chapter 6).
+- If it crashes, the task fails and nothing after it runs. The next month still downloads and builds its features, then waits at `monitor` until you fix the problem and clear the failed month. Each step waits for the same step of the previous month (`depends_on_past`, from Chapter 6).
+- If `train` or `promote` fails instead, the next month gets as far as its own check-up. Then it waits: at `train` if it decided to retrain, at `reload_api` if it decided to skip. Either way it can't finish until the failed month is fixed.
 - If its last line isn't exactly `retrain` or `skip`, the branch raises an error instead of guessing. Silently skipping a retrain would be the worst outcome.
 
 **What if I re-run an old month after a newer champion trained on it?**
 Scoring a model on a month it learned from would flatter it. So the monitor skips the performance check, says so in the reason, and still checks drift.
+
+**How can I tell a check-up Airflow ran from one I ran by hand?**
+The `triggered_by` tag: Airflow gives every task its run ID (`AIRFLOW_CTX_DAG_RUN_ID`), and the monitor records it; anything else says `by hand`. Hand runs are useful for experiments (hands-on 3), but Chapter 8's month-by-month chart should use only Airflow's.
 
 **Why does MLflow print a pandas warning when it loads v11?**
 v11 was saved when the project used pandas 3.1. Since the pin (Step 1) we run 2.3.3. The model's trees don't use pandas, so it's harmless. Models trained from now on record 2.3.3.

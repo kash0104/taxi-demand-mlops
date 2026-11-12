@@ -73,7 +73,7 @@ docker compose down
 
 Commit before replaying: promotion rejects models trained from uncommitted code.
 
-Retrain rule (the `monitor` step, every month): retrain when there is no champion, when the champion's error (WAPE) on the new month is more than 10% worse than when it was tested, when Evidently finds drift in at least 2 of the 4 demand columns against the same month a year earlier (Wasserstein distance ≥ 0.05, about a 15% shift), or when forced. Each check-up is a run in the `taxi-demand-monitoring` experiment, with the Evidently report attached. Check a month by hand (records a check-up, never trains):
+Retrain rule (the `monitor` step, every month): retrain when there is no champion, when the champion's error (WAPE) on the new month is more than 10% worse than when it was tested, when Evidently finds drift in at least 2 of the 4 demand columns against the same month a year earlier (Wasserstein distance ≥ 0.05: about a 15% shift in trips, a little less in the smoothed columns), or when forced. Each check-up is a run in the `taxi-demand-monitoring` experiment, with the Evidently report attached. Check a month by hand (records a check-up, never trains):
 
 ```bash
 uv run python -m taxi_mlops.monitor --month 2024-09 [--drift-threshold 0.1] [--max-wape-increase 0.10]

@@ -66,7 +66,7 @@ Run everything in Docker, with Airflow replaying one month per run (ingest → d
 ```bash
 docker compose up -d                # MLflow :5050, API :8000, Airflow :8080 — localhost only (first time / after dependency changes: add --build)
 docker compose exec airflow airflow backfill create --dag-id taxi_monthly_cycle \
-  --from-date 2024-06-01 --to-date 2024-06-01 --max-active-runs 1 --reprocess-behavior failed
+  --from-date 2024-07-01 --to-date 2024-07-01 --max-active-runs 1 --reprocess-behavior failed
 docker compose down
 ```
 

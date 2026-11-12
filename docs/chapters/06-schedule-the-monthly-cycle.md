@@ -153,6 +153,39 @@ docker compose exec airflow airflow backfill create --dag-id taxi_monthly_cycle 
 - **The old champion finally lost.** Trained on 2023, v3 held on through February and March. By April, a model trained on fresher months beat it, despite its weaker settings. **Old models fall behind as the world moves on**, which is the whole reason the loop retrains every month.
 - **The API is now on v10**, and "tomorrow" is 1 June 2024.
 
+### Step 7b: June 2024, and a win too small to see
+I ran June from the project folder on the Mac, after a restart:
+```bash
+docker compose up -d
+docker compose exec airflow airflow backfill create --dag-id taxi_monthly_cycle --from-date 2024-06-01 --to-date 2024-06-01 --max-active-runs 1 --reprocess-behavior failed
+```
+All five tasks went green in **134 seconds**:
+
+| Task | Took | What it reported |
+|---|---|---|
+| `ingest_month` | 25 s | `downloaded yellow_tripdata_2024-06.parquet` |
+| `dbt_build` | 68 s | `PASS=48 WARN=0 ERROR=0` |
+| `train` | 29 s | June WAPE 0.186 vs baseline 0.239 (22% less error) |
+| `promote` | 3 s | v11 **promoted** |
+| `reload_api` | under 1 s | the API now serves v11, and "tomorrow" is **1 July 2024** |
+
+The promote log said:
+```
+exam month 2024-06: challenger 0.186 | champion version 10 scored 0.186 | baseline 0.239
+decision: PROMOTED — beats the champion (version 10): 0.186 vs 0.186, and the baseline's 0.239
+```
+**That looks like a tie, and a tie keeps the champion. So was it a bug?** No. The rule was right, but the printout was misleading. The exact numbers, from the decision's record in MLflow's `taxi-demand-promotions` experiment:
+
+| | June 2024 WAPE |
+|---|---|
+| v11 (new) | 0.18636 |
+| v10 (champion) | 0.18643 |
+| baseline | 0.23864 |
+
+v11 won by **0.00007**, about 0.04%. Rounded to three decimals, both scores become 0.186. `promote` now prints five decimals (`0.18636 vs 0.18643`), and a test reproduces this exact case ([test_promote.py](../../tests/test_promote.py)).
+
+**The bigger lesson.** A 0.04% difference is noise: rerun with a different random seed and it could flip. The rule promotes on *any* improvement, so the champion can change hands over noise. Real teams often require a minimum margin, such as "must beat the champion by at least 1%". We haven't added one. That's a decision for Chapter 8, once more months show how often it happens.
+
 ### Step 8: a month that isn't published yet
 I asked the download step for December 2026 as a one-off test (`airflow tasks test …`, which records nothing):
 ```
@@ -296,25 +329,25 @@ Wait until all three show **healthy** or **running** (about a minute). Then open
 - **MLflow:** http://127.0.0.1:5050 (switch to *Model training*)
 - **API docs:** http://127.0.0.1:8000/docs
 
-### 3. Replay June 2024 yourself
+### 3. Replay July 2024 yourself
 
-February to May are done. The next month to replay is **June 2024**.
+February to June are done. The next month to replay is **July 2024**.
 
 1. In Airflow, open `taxi_monthly_cycle` → **Trigger** → **Backfill**.
-   - **Date Range:** 2024-06-01 → 2024-06-01
+   - **Date Range:** 2024-07-01 → 2024-07-01
    - **Reprocess Behavior:** Missing and Errored Runs
    - **Max Active Runs:** 1
    - then **Run Backfill**
 
    Or, from a terminal:
    ```bash
-   docker compose exec airflow airflow backfill create --dag-id taxi_monthly_cycle --from-date 2024-06-01 --to-date 2024-06-01 --max-active-runs 1 --reprocess-behavior failed
+   docker compose exec airflow airflow backfill create --dag-id taxi_monthly_cycle --from-date 2024-07-01 --to-date 2024-07-01 --max-active-runs 1 --reprocess-behavior failed
    ```
-2. Watch the five tasks turn green (about 3–4 minutes).
+2. Watch the five tasks turn green (about 2–4 minutes; June took 134 seconds).
 3. Then check:
-   - the new run in MLflow, with exam month 2024-06
-   - the promote task's log: promoted or rejected, and why
-   - `curl http://127.0.0.1:8000/model-info`: tomorrow should now be **1 July 2024**
+   - the new run in MLflow, with exam month 2024-07
+   - the promote task's log: promoted or rejected, and why. Now with five decimals, so a narrow win shows as one.
+   - `curl http://127.0.0.1:8000/model-info`: tomorrow should now be **1 August 2024**
 
 A backfill for a month that already succeeded does nothing. Pick the next month, or **Clear** the old one.
 

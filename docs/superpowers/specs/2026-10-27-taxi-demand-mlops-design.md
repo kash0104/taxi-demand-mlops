@@ -233,7 +233,7 @@ Calls Claude made on Kashyap's behalf during implementation, each with what it c
 
 **Carried into Chapter 4 (done):** return the logged model URI from `train.main`; filter promotion candidates on `params.model = 'hgb'` (baseline runs have no model); a `score(model, month)` helper so the champion can be re-scored on the challenger's holdout month; consider requiring `git_dirty = false` to promote.
 
-**Carry into the Chapter 8 plan (found in Chapter 6):** monthly retrains use default settings (63 leaves) and keep losing to champion v3 (127 leaves) — retrain with the champion's hyperparameters.
+**Carry into the Chapter 8 plan (found in Chapter 6):** monthly retrains use default settings (63 leaves) and keep losing to champion v3 (127 leaves) — retrain with the champion's hyperparameters. Promotion margin: in the June 2024 replay v11 beat v10 by 0.00007 WAPE (0.18636 vs 0.18643, ~0.04%) — decide whether `decide()` should require a minimum improvement so the champion doesn't change hands on noise.
 
 **Resolved in Chapter 6 (from the Chapter 5 review):** the dbt `external` model's warehouse view uses the relative path `../data/forecast_features.parquet` — query it only from `dbt/` (or set paths per container); `/reload` has no authentication (fine on localhost; note for Chapter 9); `tests/test_api.py` hand-copies the serving SELECT (keep in sync with `mart_forecast_features.sql`).
 

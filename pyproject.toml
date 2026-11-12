@@ -43,4 +43,9 @@ filterwarnings = [
     "ignore:Hint. Inferred schema contains integer:UserWarning",
     # Starlette's test client suggests a newer httpx package; the current one works fine.
     "ignore:Using .httpx. with .starlette.testclient. is deprecated",
+    # Importing Evidently also loads its web UI and legacy modules (never used here), which warn about their
+    # own dependencies and contain an invalid regex escape. Not our code.
+    "ignore::DeprecationWarning:litestar.*",
+    "ignore::DeprecationWarning:evidently.*",
+    "ignore:invalid escape sequence:SyntaxWarning:.*/evidently/",
 ]

@@ -20,6 +20,7 @@ MLFLOW_TRACKING_URI = os.environ.get("MLFLOW_TRACKING_URI", "http://127.0.0.1:50
 EXPERIMENT_NAME = "taxi-demand"
 MODEL_NAME = "taxi-demand"  # name in the Model Registry
 PROMOTION_EXPERIMENT = "taxi-demand-promotions"  # append-only log of every promotion decision
+MONITORING_EXPERIMENT = "taxi-demand-monitoring"  # one run per month: champion check, drift report, retrain decision
 
 FEATURES = [
     "pickup_zone_id",
@@ -33,3 +34,10 @@ FEATURES = [
 ]
 TARGET = "trips"
 TRAIN_MONTHS = 12
+
+# Retrain rule. Drift compares each new month with the same month a year earlier, on the columns that carry
+# demand only: calendar columns differ just by how the weekdays fall, which is not a change in the world.
+DRIFT_COLUMNS = ["trips", "lag_24h", "lag_168h", "rolling_mean_7d"]
+DRIFT_THRESHOLD = 0.05  # Wasserstein distance (normed): about 0.003 per 1% change in demand, so ~a 15% shift
+DRIFT_SHARE = 0.5  # dataset drift = at least half of DRIFT_COLUMNS drifted
+MAX_WAPE_INCREASE = 0.10  # retrain when the champion's error is more than 10% worse than when it was tested

@@ -91,8 +91,12 @@ def register(client: MlflowClient, run: Run) -> ModelVersion:
 def current_champion(client: MlflowClient) -> ModelVersion | None:
     try:
         return client.get_model_version_by_alias(MODEL_NAME, "champion")
-    except MlflowException:
-        return None
+    except MlflowException as e:
+        # Only "not found" means there is no champion yet. Any other failure must not be mistaken for it:
+        # that would retrain, or promote, without comparing against the real champion.
+        if e.error_code in ("RESOURCE_DOES_NOT_EXIST", "INVALID_PARAMETER_VALUE"):
+            return None
+        raise
 
 
 def record(client: MlflowClient, version: ModelVersion, tags: dict[str, str]) -> None:

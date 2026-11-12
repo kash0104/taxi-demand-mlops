@@ -1,3 +1,6 @@
+import subprocess
+import sys
+
 import mlflow
 import pytest
 from mlflow.tracking import MlflowClient
@@ -207,6 +210,40 @@ def test_unreachable_mlflow_is_a_clear_error(env, capsys):
     assert "no MLflow server" in capsys.readouterr().err
 
 
+def test_champion_that_trained_on_the_month_is_not_scored(env, champion):
+    MlflowClient(env["uri"]).set_model_version_tag(MODEL_NAME, champion.version, "train_end", "2024-01")
+
+    decision = monitor_run(env, "--month", "2024-01")
+
+    assert not decision.retrain
+    assert "trained on" in decision.reason
+    [run] = monitoring_runs(env)
+    assert "champion_wape" not in run.data.metrics
+
+
+def test_champion_much_worse_than_when_tested_triggers_retrain(env, champion):
+    halved = float(champion.tags["holdout_wape"]) / 2
+    MlflowClient(env["uri"]).set_model_version_tag(MODEL_NAME, champion.version, "holdout_wape", str(halved))
+
+    decision = monitor_run(env, "--month", "2024-01")
+
+    assert decision.retrain
+    assert "rose" in decision.reason
+    [run] = monitoring_runs(env)
+    assert run.data.metrics["champion_exam_wape"] == pytest.approx(halved)
+    assert run.data.metrics["champion_wape_change"] == pytest.approx(1.0)
+
+
+def test_check_up_records_who_ran_it(env, monkeypatch):
+    monkeypatch.delenv("AIRFLOW_CTX_DAG_RUN_ID", raising=False)
+    monitor_run(env, "--month", "2024-01")
+    monkeypatch.setenv("AIRFLOW_CTX_DAG_RUN_ID", "backfill__2024-01-01T00:00:00+00:00")
+    monitor_run(env, "--month", "2024-01")
+
+    who = sorted(run.data.tags["triggered_by"] for run in monitoring_runs(env))
+    assert who == ["backfill__2024-01-01T00:00:00+00:00", "by hand"]
+
+
 def test_cli_prints_the_decision_last(env, champion, monkeypatch, capsys):
     monkeypatch.setattr("sys.argv", ["monitor", "--warehouse", env["warehouse"], "--tracking-uri", env["uri"],
                                      "--month", "2024-01"])
@@ -215,3 +252,14 @@ def test_cli_prints_the_decision_last(env, champion, monkeypatch, capsys):
     monitor.cli()
 
     assert capsys.readouterr().out.strip().splitlines()[-1] == "skip"
+
+
+def test_decision_is_last_even_with_stderr_mixed_in(env):
+    # How Airflow sees it: a separate process, stdout and stderr in one stream, last line handed to the branch.
+    result = subprocess.run(
+        [sys.executable, "-m", "taxi_mlops.monitor", "--warehouse", env["warehouse"], "--tracking-uri", env["uri"],
+         "--month", "2024-01"],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=True,
+    )
+
+    assert result.stdout.strip().splitlines()[-1] == "retrain"  # no champion in a fresh store

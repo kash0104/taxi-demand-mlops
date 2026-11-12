@@ -18,8 +18,9 @@ with DAG(
     catchup=False,
     # Months must happen in order: March's model is compared with February's champion.
     max_active_runs=1,
-    # A month only runs if the previous month's same step succeeded: a failed February must not
-    # be skipped over silently by March.
+    # Each step waits until the same step of the previous month succeeded (or was skipped): a failed
+    # February is never skipped over by March. March runs as far as the step that failed in February and
+    # waits there; if March skips training, it waits at reload_api instead.
     default_args={"retries": 0, "depends_on_past": True},
     # An operator's override: run with config {"force_retrain": true} to retrain whatever the monitor finds.
     params={"force_retrain": Param(False, type="boolean", description="Retrain even if the monitor finds no reason to")},

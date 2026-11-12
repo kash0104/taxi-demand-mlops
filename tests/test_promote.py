@@ -1,6 +1,7 @@
 import mlflow
 import pytest
 from mlflow.exceptions import MlflowException
+from mlflow.protos.databricks_pb2 import INTERNAL_ERROR
 from mlflow.tracking import MlflowClient
 
 from taxi_mlops import promote, train
@@ -240,6 +241,22 @@ def test_rollback_to_missing_version_is_refused(env, capsys):
 
     assert "99" in capsys.readouterr().err
     assert champion_version(env) == "1"
+
+
+def test_no_champion_yet_is_none(env):
+    assert promote.current_champion(MlflowClient(env["uri"])) is None
+
+
+def test_registry_failure_is_not_mistaken_for_no_champion(env, monkeypatch):
+    client = MlflowClient(env["uri"])
+
+    def unavailable(*args, **kwargs):
+        raise MlflowException("registry unavailable", error_code=INTERNAL_ERROR)
+
+    monkeypatch.setattr(client, "get_model_version_by_alias", unavailable)
+
+    with pytest.raises(MlflowException):
+        promote.current_champion(client)
 
 
 def test_champion_loads_by_alias(env):

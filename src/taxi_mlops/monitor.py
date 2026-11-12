@@ -1,4 +1,5 @@
 import argparse
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -173,7 +174,12 @@ def main(argv: list[str] | None = None) -> RetrainDecision:
         })
         # One step per month, so MLflow's charts line the months up in order.
         mlflow.log_metrics(metrics, step=len(month_range(REPLAY_START, month)) - 1)
-        mlflow.set_tags({"decision": "retrain" if decision.retrain else "skip", "reason": decision.reason})
+        mlflow.set_tags({
+            "decision": "retrain" if decision.retrain else "skip",
+            "reason": decision.reason,
+            # Airflow puts its run ID in every task's environment; anything else was run by hand.
+            "triggered_by": os.environ.get("AIRFLOW_CTX_DAG_RUN_ID", "by hand"),
+        })
         mlflow.log_text(report.get_html_str(as_iframe=False), "drift_report.html")
 
     print(f"Monitoring {month} against {reference_month}, "

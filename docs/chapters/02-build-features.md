@@ -32,7 +32,7 @@ In large companies this layer is often called a **feature store**: one place tha
 
 ### The layers
 
-We follow your `raw → clean → prod` layering, with Armakuni model naming:
+We follow your `raw → clean → prod` layering, with the team's model naming convention:
 
 ```
 data/raw/*.parquet ──► raw    (sources: files read in place, never copied)

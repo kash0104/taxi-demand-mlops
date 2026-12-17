@@ -195,16 +195,16 @@ Calls Claude made on Kashyap's behalf during implementation, each with what it c
 | # | Decision | Why | Cost if wrong |
 |---|---|---|---|
 | 1 | dbt-core pinned `>=1.11.16,<1.12` | 1.12 needs `dbt-core-experimental-parser`, whose source build hangs on install here | Miss 1.12 features we don't use; revisit when a wheel ships |
-| 2 | Armakuni naming: `stg_tlc__yellow_trips`, `stg_tlc__taxi_zones`, `fct_zone_hour_demand`, `mart_demand_features`; surrogate keys `*_sk`; `pickup_hour_at`. Folders stay `raw/clean/prod` | Kashyap's team standard, applied before anything consumed the names | Renames |
-| 3 | `source_month` is text `YYYY-MM`, not a date | Matches `month` in prod and `file_month` in exploration; Armakuni reserves `_date` for dates | One cast |
+| 2 | Team naming convention: `stg_tlc__yellow_trips`, `stg_tlc__taxi_zones`, `fct_zone_hour_demand`, `mart_demand_features`; surrogate keys `*_sk`; `pickup_hour_at`. Folders stay `raw/clean/prod` | Kashyap's team standard, applied before anything consumed the names | Renames |
+| 3 | `source_month` is text `YYYY-MM`, not a date | Matches `month` in prod and `file_month` in exploration; the naming convention reserves `_date` for dates | One cast |
 | 4 | `stg_tlc__yellow_trips` and `stg_tlc__taxi_zones` are tables, not views | Trips: hashing 41M rows once per build instead of per test. Zones: a view keeps a relative CSV path and fails outside `dbt/` | ~1 GB disk |
 | 5 | `cbd_congestion_fee` not carried into the clean layer | Absent from every pre-2025 file, so selecting it breaks the build; nothing uses it | Re-add when 2025 files arrive, if needed |
 | 6 | De-duplicate over the full raw record; `trip_sk` = MD5 of the full record | Distinct on a subset of columns could merge genuinely different trips | See deferred item A |
-| 7 | Extra tests beyond the plan: FK `relationships`, `accepted_values`, rolling-mean check (JFK only), spine check per month (also catches a missing zone), real schema-union test | Armakuni test standard; the rolling-mean window is the easiest place for an off-by-one | None |
+| 7 | Extra tests beyond the plan: FK `relationships`, `accepted_values`, rolling-mean check (JFK only), spine check per month (also catches a missing zone), real schema-union test | Team test standard; the rolling-mean window is the easiest place for an off-by-one | None |
 | 8 | `hourly_profile` ignores stray-dated trips | Each stray trip formed a one-trip hour and biased averages | None |
 | 9 | Downloads verified before rename (Content-Length + Parquet `PAR1` markers), 60 s timeout, clean CLI errors | Python doesn't raise when a server closes early, so a truncated file was being kept forever; stalls would hang Airflow | None |
 | 10 | **Serving horizon:** Chapter 5 extends `mart_demand_features` with rows for the 24 hours after the last arrived hour (`trips` null). Chapter 3 trains on `trips is not null` | Serving then uses the same dbt feature logic as training (no training/serving skew); spec §10 left API features to the builder | Redesign of one model in Ch5 |
-| 11 | Project `CLAUDE.md` added | Armakuni standard; lets future sessions pick up the conventions | None |
+| 11 | Project `CLAUDE.md` added | Team standard; lets future sessions pick up the conventions | None |
 | 12 | **Model: scikit-learn `HistGradientBoostingRegressor` instead of LightGBM** (Chapter 3) | LightGBM and XGBoost both need `libomp` (`brew install libomp`, plus `libgomp` in Docker); sklearn is the same algorithm family with no system dependency. `pickup_zone_id` is numeric because sklearn's categorical support caps at 255 categories | `brew install libomp` + swap one class |
 | 13 | MLflow **tracking server** from Chapter 3 (port 5050), not local files | Artifact URIs become `mlflow-artifacts:/…`, so Docker (Ch6) doesn't break old runs; mirrors SageMaker Managed MLflow | One extra terminal while learning |
 | 14 | **Promote the evaluated model as-is** (no refit that includes the holdout month) (Chapter 4) | The champion is exactly the model that was tested; day-ahead lags already use the latest data | The champion's training data lags one month behind |
@@ -234,7 +234,7 @@ Calls Claude made on Kashyap's behalf during implementation, each with what it c
 - G. (Ch4) If `search_runs` itself fails while finding the latest run, the message says "no training run with ID None".
 - H. (Ch4) `--run-id` of a run that crashed after logging its model but before its metrics gives a KeyError traceback.
 - E. (Ch3) A baseline run prints "0% less error than the baseline" (it compares with itself).
-- I. (Ch7) No trip-volume (completeness) test. TLC's own September 2023 file is ~95% empty from the afternoon of 21 Sep to 24 Sep (both meter vendors). dbt zero-fills those hours, so every test passes, but it skews Sept 2023's lags, every training window that includes it, and the Sept 2024 drift reference (which drifted in all 4 columns, +28.5%). Fix: a dbt test flagging days far below their weekday norm (cf. Armakuni's ≥95% completeness SLA).
+- I. (Ch7) No trip-volume (completeness) test. TLC's own September 2023 file is ~95% empty from the afternoon of 21 Sep to 24 Sep (both meter vendors). dbt zero-fills those hours, so every test passes, but it skews Sept 2023's lags, every training window that includes it, and the Sept 2024 drift reference (which drifted in all 4 columns, +28.5%). Fix: a dbt test flagging days far below their weekday norm (cf. a typical ≥95% completeness SLA).
 
 **Carried into Chapter 5 (done):** the API resolves `@champion` to its version (never a hard-coded number) and loads that version; extend `mart_demand_features` with forecast rows for the 24 hours after the last arrived hour (decision #10); the champion's input signature is int64/bool/double (`load_features` casts).
 
